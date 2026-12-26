@@ -1,0 +1,423 @@
+/**
+ * Cloudflare Worker + D1 (평생 로그 기록실) + Durable Object (실시간 원격 대국)
+ */
+
+const SIZE = 19;
+const EMPTY = 0;
+const BLACK = 1;
+const WHITE = 2;
+
+const HANDICAP_POINTS = {
+  0: [],
+  2: [[15, 3], [3, 15]],
+  3: [[15, 3], [3, 15], [15, 15]],
+  4: [[3, 3], [15, 3], [3, 15], [15, 15]],
+  5: [[3, 3], [15, 3], [3, 15], [15, 15], [9, 9]],
+  6: [[3, 3], [15, 3], [3, 9], [15, 9], [3, 15], [15, 15]],
+  7: [[3, 3], [15, 3], [3, 9], [9, 9], [15, 9], [3, 15], [15, 15]],
+  8: [[3, 3], [9, 3], [15, 3], [3, 9], [15, 9], [3, 15], [9, 15], [15, 15]],
+  9: [[3, 3], [9, 3], [15, 3], [3, 9], [9, 9], [15, 9], [3, 15], [9, 15], [15, 15]],
+};
+
+const DIRS = [
+  [1, 0],
+  [-1, 0],
+  [0, 1],
+  [0, -1],
+];
+
+function idx(x, y) {
+  return y * SIZE + x;
+}
+
+function inBounds(x, y) {
+  return Number.isInteger(x) && Number.isInteger(y) && x >= 0 && x < SIZE && y >= 0 && y < SIZE;
+}
+
+function boardKey(board) {
+  return board.join('');
+}
+
+function getGroupAndLiberties(board, startX, startY) {
+  const color = board[idx(startX, startY)];
+  if (color === EMPTY) return { stones: [], liberties: 0 };
+
+  const visited = new Uint8Array(SIZE * SIZE);
+  const libertySeen = new Uint8Array(SIZE * SIZE);
+  const stack = [[startX, startY]];
+  const stones = [];
+  let liberties = 0;
+
+  visited[idx(startX, startY)] = 1;
+
+  while (stack.length > 0) {
+    const [cx, cy] = stack.pop();
+    stones.push([cx, cy]);
+
+    for (const [dx, dy] of DIRS) {
+      const nx = cx + dx;
+      const ny = cy + dy;
+      if (!inBounds(nx, ny)) continue;
+      const ni = idx(nx, ny);
+      const val = board[ni];
+      if (val === EMPTY) {
+        if (!libertySeen[ni]) {
+          libertySeen[ni] = 1;
+          liberties++;
+        }
+      } else if (val === color && !visited[ni]) {
+        visited[ni] = 1;
+        stack.push([nx, ny]);
+      }
+    }
+  }
+
+  return { stones, liberties };
+}
+
+function createInitialRoomState(handicap = 0) {
+  const h = HANDICAP_POINTS[handicap] ? Number(handicap) : 0;
+  const board = new Array(SIZE * SIZE).fill(EMPTY);
+  const points = HANDICAP_POINTS[h] || [];
+  for (const [x, y] of points) {
+    board[idx(x, y)] = BLACK;
+  }
+  return {
+    board,
+    turn: points.length >= 2 ? WHITE : BLACK,
+    handicap: h,
+    lastMove: null,
+    history: [],
+    moves: [],
+    updatedAt: Date.now(),
+  };
+}
+
+function json(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+    },
+  });
+}
+
+function sanitizeRoomCode(raw) {
+  return (raw || 'family')
+    .toLowerCase()
+    .replace(/[^a-z0-9가-힣_-]/g, '')
+    .slice(0, 32) || 'family';
+}
+
+export class GameRoom {
+  constructor(ctx, env) {
+    this.ctx = ctx;
+    this.env = env;
+    this.state = null;
+  }
+
+  async ensureState() {
+    if (this.state) return this.state;
+    const saved = await this.ctx.storage.get('roomState');
+    if (saved && Array.isArray(saved.board) && saved.board.length === SIZE * SIZE) {
+      this.state = saved;
+    } else {
+      this.state = createInitialRoomState(0);
+    }
+    return this.state;
+  }
+
+  async saveState() {
+    if (!this.state) return;
+    this.state.updatedAt = Date.now();
+    // Keep undo stack reasonable in storage
+    if (this.state.history.length > 320) {
+      this.state.history = this.state.history.slice(-320);
+    }
+    await this.ctx.storage.put('roomState', this.state);
+  }
+
+  getSyncPayload(type = 'sync', extra = {}) {
+    const sockets = this.ctx.getWebSockets();
+    return JSON.stringify({
+      type,
+      peers: sockets.length,
+      state: {
+        board: this.state.board,
+        turn: this.state.turn,
+        handicap: this.state.handicap,
+        lastMove: this.state.lastMove,
+        canUndo: this.state.history.length > 0,
+        movesCount: this.state.moves.length,
+        moves: this.state.moves,
+        updatedAt: this.state.updatedAt,
+      },
+      ...extra,
+    });
+  }
+
+  broadcast(type = 'sync', extra = {}) {
+    const payload = this.getSyncPayload(type, extra);
+    for (const ws of this.ctx.getWebSockets()) {
+      try {
+        ws.send(payload);
+      } catch {
+        // Ignore stale socket errors
+      }
+    }
+  }
+
+  async fetch(request) {
+    await this.ensureState();
+
+    const upgradeHeader = request.headers.get('Upgrade');
+    if (!upgradeHeader || upgradeHeader.toLowerCase() !== 'websocket') {
+      return json({
+        ok: true,
+        peers: this.ctx.getWebSockets().length,
+        handicap: this.state.handicap,
+        movesCount: this.state.moves.length,
+      });
+    }
+
+    const pair = new WebSocketPair();
+    const [client, server] = Object.values(pair);
+
+    this.ctx.acceptWebSocket(server);
+
+    // Notify everyone (including the newcomer) of current state & peer count
+    this.broadcast('sync');
+
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  async webSocketMessage(ws, rawMessage) {
+    await this.ensureState();
+
+    let msg;
+    try {
+      msg = JSON.parse(typeof rawMessage === 'string' ? rawMessage : new TextDecoder().decode(rawMessage));
+    } catch {
+      return;
+    }
+
+    if (!msg || typeof msg.type !== 'string') return;
+
+    if (msg.type === 'ping') {
+      try {
+        ws.send(JSON.stringify({ type: 'pong', peers: this.ctx.getWebSockets().length }));
+      } catch {}
+      return;
+    }
+
+    if (msg.type === 'request_sync') {
+      try {
+        ws.send(this.getSyncPayload('sync'));
+      } catch {}
+      return;
+    }
+
+    if (msg.type === 'new_game') {
+      const h = Number(msg.handicap);
+      const handicap = HANDICAP_POINTS[h] ? h : 0;
+      this.state = createInitialRoomState(handicap);
+      await this.saveState();
+      this.broadcast('sync', { event: 'new_game' });
+      return;
+    }
+
+    if (msg.type === 'undo') {
+      if (this.state.history.length === 0) return;
+      const prev = this.state.history.pop();
+      this.state.board = prev.board;
+      this.state.turn = prev.turn;
+      this.state.lastMove = prev.lastMove;
+      this.state.moves.pop();
+      await this.saveState();
+      this.broadcast('sync', { event: 'undo' });
+      return;
+    }
+
+    if (msg.type === 'place_stone') {
+      const x = Number(msg.x);
+      const y = Number(msg.y);
+      if (!inBounds(x, y)) return;
+      if (this.state.board[idx(x, y)] !== EMPTY) return;
+
+      const nextBoard = this.state.board.slice();
+      const color = this.state.turn;
+      const opponent = color === BLACK ? WHITE : BLACK;
+      nextBoard[idx(x, y)] = color;
+
+      let capturedCount = 0;
+      for (const [dx, dy] of DIRS) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (!inBounds(nx, ny)) continue;
+        if (nextBoard[idx(nx, ny)] !== opponent) continue;
+
+        const group = getGroupAndLiberties(nextBoard, nx, ny);
+        if (group.liberties === 0) {
+          for (const [sx, sy] of group.stones) {
+            nextBoard[idx(sx, sy)] = EMPTY;
+            capturedCount++;
+          }
+        }
+      }
+
+      // Suicide check
+      const ownGroup = getGroupAndLiberties(nextBoard, x, y);
+      if (ownGroup.liberties === 0) {
+        try {
+          ws.send(JSON.stringify({ type: 'rejected', reason: 'suicide' }));
+        } catch {}
+        return;
+      }
+
+      // Ko check
+      if (this.state.history.length > 0) {
+        const prev = this.state.history[this.state.history.length - 1];
+        if (prev.key === boardKey(nextBoard)) {
+          try {
+            ws.send(JSON.stringify({ type: 'rejected', reason: 'ko' }));
+          } catch {}
+          return;
+        }
+      }
+
+      this.state.history.push({
+        board: this.state.board.slice(),
+        turn: this.state.turn,
+        lastMove: this.state.lastMove ? { ...this.state.lastMove } : null,
+        key: boardKey(this.state.board),
+      });
+
+      this.state.board = nextBoard;
+      this.state.lastMove = { x, y };
+      this.state.moves.push({ x, y, c: color });
+      this.state.turn = opponent;
+
+      await this.saveState();
+      this.broadcast('sync', { event: 'move', capturedCount, color });
+    }
+  }
+
+  async webSocketClose() {
+    this.broadcast('sync', { event: 'peer_change' });
+  }
+
+  async webSocketError() {
+    this.broadcast('sync', { event: 'peer_change' });
+  }
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    const { pathname } = url;
+
+    // Health check
+    if (pathname === '/api/health') {
+      return json({ ok: true, hasDb: Boolean(env.DB), hasRoom: Boolean(env.GAME_ROOM) });
+    }
+
+    // Remote WebSocket room endpoint
+    if (pathname.startsWith('/api/room/')) {
+      const code = sanitizeRoomCode(decodeURIComponent(pathname.slice('/api/room/'.length)));
+      const id = env.GAME_ROOM.idFromName(code);
+      const stub = env.GAME_ROOM.get(id);
+      return stub.fetch(request);
+    }
+
+    // Lifetime Go game log API (Cloudflare D1)
+    if (pathname === '/api/games' && request.method === 'GET') {
+      if (!env.DB) return json({ error: 'D1 not bound' }, 503);
+
+      const { results } = await env.DB.prepare(
+        `SELECT id, played_at, handicap, winner, result_text, moves_count, mode, memo
+         FROM games
+         ORDER BY played_at DESC, id DESC
+         LIMIT 500`
+      ).all();
+
+      let dadWins = 0;
+      let meWins = 0;
+      for (const row of results || []) {
+        if (row.winner === 'dad') dadWins++;
+        else if (row.winner === 'me') meWins++;
+      }
+
+      return json({
+        games: results || [],
+        summary: {
+          total: (results || []).length,
+          dadWins,
+          meWins,
+        },
+      });
+    }
+
+    if (pathname === '/api/games' && request.method === 'POST') {
+      if (!env.DB) return json({ error: 'D1 not bound' }, 503);
+
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return json({ error: 'Invalid JSON' }, 400);
+      }
+
+      const winner = body.winner === 'dad' ? 'dad' : body.winner === 'me' ? 'me' : null;
+      if (!winner) return json({ error: 'winner must be "dad" or "me"' }, 400);
+
+      const handicapNum = Number(body.handicap);
+      const handicap = Number.isInteger(handicapNum) && handicapNum >= 0 && handicapNum <= 9 ? handicapNum : 0;
+      const resultText = String(body.result_text || '불계').trim().slice(0, 40) || '불계';
+      const memo = body.memo ? String(body.memo).trim().slice(0, 200) : null;
+      const mode = body.mode === 'remote' ? 'remote' : 'local';
+      const moves = Array.isArray(body.moves) ? body.moves : null;
+      const movesCount = Number.isInteger(body.moves_count)
+        ? body.moves_count
+        : moves
+          ? moves.length
+          : 0;
+      const movesJson = moves ? JSON.stringify(moves) : null;
+      const playedAt = body.played_at
+        ? String(body.played_at)
+        : new Date().toISOString();
+
+      const info = await env.DB.prepare(
+        `INSERT INTO games (played_at, handicap, winner, result_text, moves_count, moves_json, mode, memo)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+        .bind(playedAt, handicap, winner, resultText, movesCount, movesJson, mode, memo)
+        .run();
+
+      return json(
+        {
+          id: info.meta?.last_row_id,
+          played_at: playedAt,
+          handicap,
+          winner,
+          result_text: resultText,
+          moves_count: movesCount,
+          mode,
+          memo,
+        },
+        201
+      );
+    }
+
+    const deleteMatch = pathname.match(/^\/api\/games\/(\d+)$/);
+    if (deleteMatch && request.method === 'DELETE') {
+      if (!env.DB) return json({ error: 'D1 not bound' }, 503);
+      const id = Number(deleteMatch[1]);
+      await env.DB.prepare('DELETE FROM games WHERE id = ?').bind(id).run();
+      return json({ ok: true, id });
+    }
+
+    // Serve static PWA files
+    return env.ASSETS.fetch(request);
+  },
+};

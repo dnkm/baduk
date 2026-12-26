@@ -1,0 +1,12 @@
+{
+  "name": "baduk-v2",
+  "version": "2.0.0",
+  "private": true,
+  "description": "아이패드 미니멀 바둑판 v2 — Cloudflare Workers + D1 평생 기록실 + Durable Objects 원격 대국",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "db:init:local": "wrangler d1 execute baduk-logs --local --file=./schema.sql",
+    "db:init:remote": "wrangler d1 execute baduk-logs --remote --file=./schema.sql"
+  }
+}
