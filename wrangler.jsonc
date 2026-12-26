@@ -11,7 +11,7 @@
     {
       "binding": "DB",
       "database_name": "baduk-logs",
-      "database_id": "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+      "database_id": "66c88a02-bb23-4967-a505-425d3f5d0f89"
     }
   ],
   "durable_objects": {
