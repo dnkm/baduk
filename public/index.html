@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-title" content="바둑" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#d8ae6e" />
-  <meta name="description" content="김철호 · 김연성 둘만의 미니멀 바둑판" />
+  <meta name="description" content="김연성(아빠) · 김철호(나) 둘만의 미니멀 바둑판" />
 
   <title>바둑</title>
 
@@ -34,6 +34,10 @@
         <span class="turn-stone black" id="turnStone"></span>
         <span class="conn-dot" id="connDot" aria-hidden="true"></span>
       </div>
+      <div class="hud-clock" id="hudClock" aria-label="현재 차례 경과 시간">
+        <span class="hud-turn-name" id="hudTurnName">연성</span>
+        <span class="hud-turn-time" id="hudTurnTime">00:00</span>
+      </div>
       <button
         type="button"
         class="hud-btn"
@@ -52,7 +56,7 @@
         class="hud-btn"
         id="menuBtn"
         aria-label="메뉴"
-        title="대국 종료 / 기록 / 새 판"
+        title="메뉴 / 대국 종료 / 기록"
       >
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
@@ -61,44 +65,91 @@
       </button>
     </nav>
 
-    <!-- Player selection (replaces login) -->
+    <!-- Player selection (persisted forever, no password) -->
     <div class="overlay hidden" id="playerOverlay" role="dialog" aria-modal="true" aria-labelledby="playerTitle">
       <div class="player-card">
         <h1 class="setup-title" id="playerTitle">바둑</h1>
         <p class="player-subtitle">누구세요?</p>
         <div class="player-grid">
-          <button type="button" class="player-btn" data-player="dad">김철호</button>
-          <button type="button" class="player-btn" data-player="me">김연성</button>
+          <button type="button" class="player-btn" data-player="dad">
+            <strong>김연성</strong>
+            <span>아빠</span>
+          </button>
+          <button type="button" class="player-btn" data-player="me">
+            <strong>김철호</strong>
+            <span>나</span>
+          </button>
         </div>
       </div>
     </div>
 
-    <!-- Single-room handicap selector / next game overlay -->
+    <!-- Setup / start game overlay -->
     <div class="overlay hidden" id="setupOverlay" role="dialog" aria-modal="true" aria-labelledby="setupTitle">
       <div class="setup-card">
         <h1 class="setup-title" id="setupTitle">바둑</h1>
-        <p class="status-banner hidden" id="lastResultBanner"></p>
+        <p class="match-meta hidden" id="activeMatchMeta"></p>
 
-        <div class="handicap-grid" id="handicapGrid">
-          <button type="button" class="handicap-btn" data-handicap="0">호선</button>
-          <button type="button" class="handicap-btn" data-handicap="2">2점</button>
-          <button type="button" class="handicap-btn" data-handicap="3">3점</button>
-          <button type="button" class="handicap-btn" data-handicap="4">4점</button>
-          <button type="button" class="handicap-btn" data-handicap="5">5점</button>
-          <button type="button" class="handicap-btn" data-handicap="6">6점</button>
-          <button type="button" class="handicap-btn" data-handicap="7">7점</button>
-          <button type="button" class="handicap-btn" data-handicap="8">8점</button>
-          <button type="button" class="handicap-btn" data-handicap="9">9점</button>
+        <div class="setup-section">
+          <span class="section-label">치수</span>
+          <div class="handicap-grid" id="handicapGrid">
+            <button type="button" class="handicap-btn" data-handicap="0">호선</button>
+            <button type="button" class="handicap-btn" data-handicap="2">2점</button>
+            <button type="button" class="handicap-btn" data-handicap="3">3점</button>
+            <button type="button" class="handicap-btn active" data-handicap="4">4점</button>
+            <button type="button" class="handicap-btn" data-handicap="5">5점</button>
+            <button type="button" class="handicap-btn" data-handicap="6">6점</button>
+            <button type="button" class="handicap-btn" data-handicap="7">7점</button>
+            <button type="button" class="handicap-btn" data-handicap="8">8점</button>
+            <button type="button" class="handicap-btn" data-handicap="9">9점</button>
+          </div>
         </div>
 
+        <div class="setup-section">
+          <span class="section-label">백(白) 돌</span>
+          <div class="segmented" id="whitePicker">
+            <button type="button" class="seg-btn active" data-white="dad">김연성 (아빠)</button>
+            <button type="button" class="seg-btn" data-white="me">김철호 (나)</button>
+          </div>
+        </div>
+
+        <button type="button" class="start-game-btn" id="startGameBtn">게임 시작</button>
+
         <button type="button" class="finish-game-btn hidden" id="openSaveResultBtn">
-          대국 종료 · 기록하고 다음 판
+          대국 종료 · 결과 기록
         </button>
 
         <div class="setup-footer">
           <button type="button" class="text-btn" id="openRecordsBtn">평생 기록</button>
           <button type="button" class="text-btn hidden" id="resumeBtn">계속 두기</button>
           <button type="button" class="text-btn subtle" id="switchPlayerBtn">김철호</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Finished game result screen (stays until someone starts a new game) -->
+    <div class="overlay hidden" id="finishedOverlay" role="dialog" aria-modal="true" aria-labelledby="finishedTitle">
+      <div class="result-card">
+        <span class="result-kicker">대국 종료</span>
+        <h2 class="result-headline" id="finishedTitle">김철호 승 · 2.5집</h2>
+        <p class="result-sub" id="finishedMeta">4점 · 백 김연성</p>
+
+        <div class="result-times" id="finishedTimes">
+          <div class="time-box">
+            <span class="time-name">김연성</span>
+            <strong class="time-val" id="finishedDadTime">00:00</strong>
+          </div>
+          <div class="time-box">
+            <span class="time-name">김철호</span>
+            <strong class="time-val" id="finishedMeTime">00:00</strong>
+          </div>
+        </div>
+
+        <p class="result-memo hidden" id="finishedMemo"></p>
+
+        <button type="button" class="start-game-btn" id="newFromFinishedBtn">새 게임 시작</button>
+        <div class="setup-footer">
+          <button type="button" class="text-btn" id="recordsFromFinishedBtn">평생 기록</button>
+          <button type="button" class="text-btn subtle" id="switchFromFinishedBtn">김철호</button>
         </div>
       </div>
     </div>
@@ -117,11 +168,11 @@
             <strong class="summary-value" id="totalGamesVal">0</strong>
           </div>
           <div class="summary-item">
-            <span class="summary-label">김철호</span>
+            <span class="summary-label">김연성</span>
             <strong class="summary-value" id="dadWinsVal">0</strong>
           </div>
           <div class="summary-item">
-            <span class="summary-label">김연성</span>
+            <span class="summary-label">김철호</span>
             <strong class="summary-value" id="meWinsVal">0</strong>
           </div>
         </div>
@@ -135,7 +186,7 @@
       </div>
     </div>
 
-    <!-- Save game result & advance to next game -->
+    <!-- Save game result overlay -->
     <div class="overlay hidden" id="saveResultOverlay" role="dialog" aria-modal="true" aria-labelledby="saveResultTitle">
       <div class="modal-card save-card">
         <div class="modal-header">
@@ -147,8 +198,8 @@
           <div class="field-group">
             <span class="field-label">승자</span>
             <div class="segmented" id="winnerToggle">
-              <button type="button" class="seg-btn active" data-winner="dad">김철호</button>
-              <button type="button" class="seg-btn" data-winner="me">김연성</button>
+              <button type="button" class="seg-btn active" data-winner="dad">김연성 (아빠)</button>
+              <button type="button" class="seg-btn" data-winner="me">김철호 (나)</button>
             </div>
           </div>
 
@@ -200,7 +251,7 @@
             />
           </label>
 
-          <button type="submit" class="submit-btn" id="saveResultSubmit">저장하고 다음 판</button>
+          <button type="submit" class="submit-btn" id="saveResultSubmit">저장하고 대국 종료</button>
         </form>
       </div>
     </div>

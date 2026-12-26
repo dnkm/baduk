@@ -1,11 +1,13 @@
 /**
- * Cloudflare Worker + D1 (평생 로그 기록실) + Durable Object (실시간 원격 대국)
+ * Cloudflare Worker + D1 (평생 로그 기록실) + Durable Object (단일 룸 실시간 원격 대국)
+ * Player mapping: 'dad' = 김연성(아빠), 'me' = 김철호(나)
  */
 
 const SIZE = 19;
 const EMPTY = 0;
 const BLACK = 1;
 const WHITE = 2;
+const SINGLE_ROOM_ID = 'main';
 
 const HANDICAP_POINTS = {
   0: [],
@@ -36,6 +38,14 @@ function inBounds(x, y) {
 
 function boardKey(board) {
   return board.join('');
+}
+
+function getBlackPlayer(whitePlayer) {
+  return whitePlayer === 'dad' ? 'me' : 'dad';
+}
+
+function getTurnPlayer(turn, whitePlayer) {
+  return turn === WHITE ? whitePlayer : getBlackPlayer(whitePlayer);
 }
 
 function getGroupAndLiberties(board, startX, startY) {
@@ -75,22 +85,29 @@ function getGroupAndLiberties(board, startX, startY) {
   return { stones, liberties };
 }
 
-function createInitialRoomState(handicap = 0, started = false) {
+function createRoomState({ handicap = 0, whitePlayer = 'dad', status = 'idle', lastResult = null } = {}) {
   const h = HANDICAP_POINTS[handicap] ? Number(handicap) : 0;
+  const wp = whitePlayer === 'me' ? 'me' : 'dad';
   const board = new Array(SIZE * SIZE).fill(EMPTY);
   const points = HANDICAP_POINTS[h] || [];
   for (const [x, y] of points) {
     board[idx(x, y)] = BLACK;
   }
+  const now = Date.now();
   return {
+    status, // 'idle' | 'playing' | 'finished'
     board,
     turn: points.length >= 2 ? WHITE : BLACK,
     handicap: h,
-    started,
+    whitePlayer: wp,
     lastMove: null,
     history: [],
     moves: [],
-    updatedAt: Date.now(),
+    startedAt: status === 'playing' ? now : null,
+    turnStartedAt: status === 'playing' ? now : null,
+    timeMs: { dad: 0, me: 0 },
+    lastResult,
+    updatedAt: now,
   };
 }
 
@@ -104,8 +121,6 @@ function json(data, status = 200) {
   });
 }
 
-const SINGLE_ROOM_ID = 'main';
-
 export class GameRoom {
   constructor(ctx, env) {
     this.ctx = ctx;
@@ -117,12 +132,18 @@ export class GameRoom {
     if (this.state) return this.state;
     const saved = await this.ctx.storage.get('roomState');
     if (saved && Array.isArray(saved.board) && saved.board.length === SIZE * SIZE) {
-      if (typeof saved.started !== 'boolean') {
-        saved.started = (saved.moves && saved.moves.length > 0) || saved.handicap > 0;
+      if (!saved.status) {
+        saved.status = saved.started ? 'playing' : 'idle';
+      }
+      if (saved.whitePlayer !== 'dad' && saved.whitePlayer !== 'me') {
+        saved.whitePlayer = 'dad';
+      }
+      if (!saved.timeMs || typeof saved.timeMs !== 'object') {
+        saved.timeMs = { dad: 0, me: 0 };
       }
       this.state = saved;
     } else {
-      this.state = createInitialRoomState(0, false);
+      this.state = createRoomState({ status: 'idle' });
     }
     return this.state;
   }
@@ -149,21 +170,40 @@ export class GameRoom {
     return Array.from(players);
   }
 
+  getSocketPlayer(ws) {
+    try {
+      const meta = ws.deserializeAttachment();
+      if (meta && (meta.player === 'dad' || meta.player === 'me')) {
+        return meta.player;
+      }
+    } catch {}
+    return null;
+  }
+
   getSyncPayload(type = 'sync', extra = {}) {
     const sockets = this.ctx.getWebSockets();
+    const onlinePlayers = this.getOnlinePlayers();
     return JSON.stringify({
       type,
+      serverNow: Date.now(),
       peers: sockets.length,
-      onlinePlayers: this.getOnlinePlayers(),
+      onlinePlayers,
       state: {
+        status: this.state.status,
         board: this.state.board,
         turn: this.state.turn,
         handicap: this.state.handicap,
-        started: Boolean(this.state.started),
+        whitePlayer: this.state.whitePlayer,
+        blackPlayer: getBlackPlayer(this.state.whitePlayer),
+        turnPlayer: getTurnPlayer(this.state.turn, this.state.whitePlayer),
         lastMove: this.state.lastMove,
-        canUndo: this.state.history.length > 0,
+        canUndo: this.state.status === 'playing' && this.state.history.length > 0,
         movesCount: this.state.moves.length,
         moves: this.state.moves,
+        startedAt: this.state.startedAt,
+        turnStartedAt: this.state.turnStartedAt,
+        timeMs: this.state.timeMs,
+        lastResult: this.state.lastResult || null,
         updatedAt: this.state.updatedAt,
       },
       ...extra,
@@ -175,9 +215,7 @@ export class GameRoom {
     for (const ws of this.ctx.getWebSockets()) {
       try {
         ws.send(payload);
-      } catch {
-        // Ignore stale socket errors
-      }
+      } catch {}
     }
   }
 
@@ -188,8 +226,10 @@ export class GameRoom {
     if (!upgradeHeader || upgradeHeader.toLowerCase() !== 'websocket') {
       return json({
         ok: true,
+        status: this.state.status,
         peers: this.ctx.getWebSockets().length,
         handicap: this.state.handicap,
+        whitePlayer: this.state.whitePlayer,
         movesCount: this.state.moves.length,
       });
     }
@@ -198,8 +238,6 @@ export class GameRoom {
     const [client, server] = Object.values(pair);
 
     this.ctx.acceptWebSocket(server);
-
-    // Notify everyone (including the newcomer) of current state & peer count
     this.broadcast('sync');
 
     return new Response(null, { status: 101, webSocket: client });
@@ -219,7 +257,12 @@ export class GameRoom {
 
     if (msg.type === 'ping') {
       try {
-        ws.send(JSON.stringify({ type: 'pong', peers: this.ctx.getWebSockets().length }));
+        ws.send(JSON.stringify({
+          type: 'pong',
+          serverNow: Date.now(),
+          peers: this.ctx.getWebSockets().length,
+          onlinePlayers: this.getOnlinePlayers(),
+        }));
       } catch {}
       return;
     }
@@ -245,39 +288,95 @@ export class GameRoom {
     if (msg.type === 'new_game') {
       const h = Number(msg.handicap);
       const handicap = HANDICAP_POINTS[h] ? h : 0;
-      this.state = createInitialRoomState(handicap, true);
+      const whitePlayer = msg.whitePlayer === 'me' ? 'me' : 'dad';
+      this.state = createRoomState({
+        handicap,
+        whitePlayer,
+        status: 'playing',
+        lastResult: null,
+      });
       await this.saveState();
       this.broadcast('sync', { event: 'new_game' });
       return;
     }
 
     if (msg.type === 'game_finished') {
-      this.state = createInitialRoomState(this.state.handicap || 0, false);
-      await this.saveState();
-      this.broadcast('sync', {
-        event: 'game_finished',
-        lastResult: msg.lastResult || null,
+      const now = Date.now();
+      const timeMs = {
+        dad: Number(this.state.timeMs?.dad) || 0,
+        me: Number(this.state.timeMs?.me) || 0,
+      };
+      if (this.state.status === 'playing' && this.state.turnStartedAt) {
+        const elapsed = Math.max(0, now - this.state.turnStartedAt);
+        const tp = getTurnPlayer(this.state.turn, this.state.whitePlayer);
+        timeMs[tp] = (timeMs[tp] || 0) + elapsed;
+      }
+
+      const lastResult = {
+        winner: msg.lastResult?.winner === 'me' ? 'me' : 'dad',
+        result_text: String(msg.lastResult?.result_text || '불계').trim().slice(0, 40) || '불계',
+        handicap: this.state.handicap,
+        white_player: this.state.whitePlayer,
+        moves_count: this.state.moves.length,
+        dad_seconds: Math.round(timeMs.dad / 1000),
+        me_seconds: Math.round(timeMs.me / 1000),
+        duration_sec: Math.round((timeMs.dad + timeMs.me) / 1000),
+        memo: msg.lastResult?.memo ? String(msg.lastResult.memo).trim().slice(0, 120) : null,
+        finishedAt: new Date(now).toISOString(),
+      };
+
+      this.state = createRoomState({
+        handicap: this.state.handicap,
+        whitePlayer: this.state.whitePlayer,
+        status: 'finished',
+        lastResult,
       });
+      await this.saveState();
+      this.broadcast('sync', { event: 'game_finished', lastResult });
       return;
     }
 
     if (msg.type === 'undo') {
+      if (this.state.status !== 'playing') return;
       if (this.state.history.length === 0) return;
+
+      const now = Date.now();
+      if (this.state.turnStartedAt) {
+        const elapsed = Math.max(0, now - this.state.turnStartedAt);
+        const tp = getTurnPlayer(this.state.turn, this.state.whitePlayer);
+        this.state.timeMs[tp] = (this.state.timeMs[tp] || 0) + elapsed;
+      }
+
       const prev = this.state.history.pop();
       this.state.board = prev.board;
       this.state.turn = prev.turn;
       this.state.lastMove = prev.lastMove;
       this.state.moves.pop();
+      this.state.turnStartedAt = now;
       await this.saveState();
       this.broadcast('sync', { event: 'undo' });
       return;
     }
 
     if (msg.type === 'place_stone') {
+      if (this.state.status !== 'playing') return;
+
       const x = Number(msg.x);
       const y = Number(msg.y);
       if (!inBounds(x, y)) return;
       if (this.state.board[idx(x, y)] !== EMPTY) return;
+
+      // Enforce "own stone only" when both players are connected remotely
+      const online = this.getOnlinePlayers();
+      const isRemoteTwoPlayer = online.includes('dad') && online.includes('me');
+      const socketPlayer = this.getSocketPlayer(ws);
+      const turnPlayer = getTurnPlayer(this.state.turn, this.state.whitePlayer);
+      if (isRemoteTwoPlayer && socketPlayer && socketPlayer !== turnPlayer) {
+        try {
+          ws.send(JSON.stringify({ type: 'rejected', reason: 'not_your_turn' }));
+        } catch {}
+        return;
+      }
 
       const nextBoard = this.state.board.slice();
       const color = this.state.turn;
@@ -320,6 +419,14 @@ export class GameRoom {
         }
       }
 
+      // Accumulate thinking time for the player who just moved
+      const now = Date.now();
+      if (this.state.turnStartedAt) {
+        const elapsed = Math.max(0, now - this.state.turnStartedAt);
+        this.state.timeMs[turnPlayer] = (this.state.timeMs[turnPlayer] || 0) + elapsed;
+      }
+      this.state.turnStartedAt = now;
+
       this.state.history.push({
         board: this.state.board.slice(),
         turn: this.state.turn,
@@ -351,24 +458,22 @@ export default {
     const url = new URL(request.url);
     const { pathname } = url;
 
-    // Health check
     if (pathname === '/api/health') {
       return json({ ok: true, hasDb: Boolean(env.DB), hasRoom: Boolean(env.GAME_ROOM) });
     }
 
-    // Single shared WebSocket room endpoint
     if (pathname === '/api/room' || pathname.startsWith('/api/room/')) {
       const id = env.GAME_ROOM.idFromName(SINGLE_ROOM_ID);
       const stub = env.GAME_ROOM.get(id);
       return stub.fetch(request);
     }
 
-    // Lifetime Go game log API (Cloudflare D1)
     if (pathname === '/api/games' && request.method === 'GET') {
       if (!env.DB) return json({ error: 'D1 not bound' }, 503);
 
       const { results } = await env.DB.prepare(
-        `SELECT id, played_at, handicap, winner, result_text, moves_count, mode, memo
+        `SELECT id, played_at, handicap, winner, white_player, result_text, moves_count,
+                dad_seconds, me_seconds, duration_sec, mode, memo
          FROM games
          ORDER BY played_at DESC, id DESC
          LIMIT 500`
@@ -404,6 +509,7 @@ export default {
       const winner = body.winner === 'dad' ? 'dad' : body.winner === 'me' ? 'me' : null;
       if (!winner) return json({ error: 'winner must be "dad" or "me"' }, 400);
 
+      const whitePlayer = body.white_player === 'dad' ? 'dad' : body.white_player === 'me' ? 'me' : null;
       const handicapNum = Number(body.handicap);
       const handicap = Number.isInteger(handicapNum) && handicapNum >= 0 && handicapNum <= 9 ? handicapNum : 0;
       const resultText = String(body.result_text || '불계').trim().slice(0, 40) || '불계';
@@ -415,16 +521,33 @@ export default {
         : moves
           ? moves.length
           : 0;
+      const dadSeconds = Math.max(0, Math.round(Number(body.dad_seconds) || 0));
+      const meSeconds = Math.max(0, Math.round(Number(body.me_seconds) || 0));
+      const durationSec = Math.max(0, Math.round(Number(body.duration_sec) || dadSeconds + meSeconds));
       const movesJson = moves ? JSON.stringify(moves) : null;
-      const playedAt = body.played_at
-        ? String(body.played_at)
-        : new Date().toISOString();
+      const playedAt = body.played_at ? String(body.played_at) : new Date().toISOString();
 
       const info = await env.DB.prepare(
-        `INSERT INTO games (played_at, handicap, winner, result_text, moves_count, moves_json, mode, memo)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO games (
+           played_at, handicap, winner, white_player, result_text,
+           moves_count, dad_seconds, me_seconds, duration_sec, moves_json, mode, memo
+         )
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
-        .bind(playedAt, handicap, winner, resultText, movesCount, movesJson, mode, memo)
+        .bind(
+          playedAt,
+          handicap,
+          winner,
+          whitePlayer,
+          resultText,
+          movesCount,
+          dadSeconds,
+          meSeconds,
+          durationSec,
+          movesJson,
+          mode,
+          memo
+        )
         .run();
 
       return json(
@@ -433,8 +556,12 @@ export default {
           played_at: playedAt,
           handicap,
           winner,
+          white_player: whitePlayer,
           result_text: resultText,
           moves_count: movesCount,
+          dad_seconds: dadSeconds,
+          me_seconds: meSeconds,
+          duration_sec: durationSec,
           mode,
           memo,
         },
@@ -450,7 +577,6 @@ export default {
       return json({ ok: true, id });
     }
 
-    // Serve static PWA files
     return env.ASSETS.fetch(request);
   },
 };

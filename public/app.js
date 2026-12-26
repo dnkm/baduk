@@ -6,13 +6,18 @@
   const BLACK = 1;
   const WHITE = 2;
 
-  const PLAYER_KEY = 'baduk_player_v3';
-  const STORAGE_KEY = 'baduk_minimal_state_v3';
-  const LOCAL_LOGS_KEY = 'baduk_lifetime_logs_fallback_v1';
+  const PLAYER_KEY = 'baduk_player_v4';
+  const STORAGE_KEY = 'baduk_minimal_state_v4';
+  const LOCAL_LOGS_KEY = 'baduk_lifetime_logs_fallback_v2';
 
+  // 'dad' = 김연성(아빠), 'me' = 김철호(나)
   const PLAYER_LABELS = {
-    dad: '김철호',
-    me: '김연성',
+    dad: '김연성',
+    me: '김철호',
+  };
+  const PLAYER_SHORT = {
+    dad: '연성',
+    me: '철호',
   };
 
   const STAR_POINTS = [
@@ -46,17 +51,32 @@
   const ctx = canvas.getContext('2d');
   const turnStone = document.getElementById('turnStone');
   const connDot = document.getElementById('connDot');
+  const hudTurnName = document.getElementById('hudTurnName');
+  const hudTurnTime = document.getElementById('hudTurnTime');
   const undoBtn = document.getElementById('undoBtn');
   const menuBtn = document.getElementById('menuBtn');
 
   const playerOverlay = document.getElementById('playerOverlay');
+
   const setupOverlay = document.getElementById('setupOverlay');
-  const lastResultBanner = document.getElementById('lastResultBanner');
+  const activeMatchMeta = document.getElementById('activeMatchMeta');
   const handicapGrid = document.getElementById('handicapGrid');
+  const whitePicker = document.getElementById('whitePicker');
+  const startGameBtn = document.getElementById('startGameBtn');
   const openSaveResultBtn = document.getElementById('openSaveResultBtn');
   const openRecordsBtn = document.getElementById('openRecordsBtn');
   const resumeBtn = document.getElementById('resumeBtn');
   const switchPlayerBtn = document.getElementById('switchPlayerBtn');
+
+  const finishedOverlay = document.getElementById('finishedOverlay');
+  const finishedTitle = document.getElementById('finishedTitle');
+  const finishedMeta = document.getElementById('finishedMeta');
+  const finishedDadTime = document.getElementById('finishedDadTime');
+  const finishedMeTime = document.getElementById('finishedMeTime');
+  const finishedMemo = document.getElementById('finishedMemo');
+  const newFromFinishedBtn = document.getElementById('newFromFinishedBtn');
+  const recordsFromFinishedBtn = document.getElementById('recordsFromFinishedBtn');
+  const switchFromFinishedBtn = document.getElementById('switchFromFinishedBtn');
 
   const recordsOverlay = document.getElementById('recordsOverlay');
   const closeRecordsBtn = document.getElementById('closeRecordsBtn');
@@ -77,30 +97,40 @@
   const resultMemo = document.getElementById('resultMemo');
   const saveResultSubmit = document.getElementById('saveResultSubmit');
 
-  // Player identity ('dad' = 김철호, 'me' = 김연성)
+  // Persistent identity (always logged in, no password)
   let currentPlayer = loadPlayer();
 
-  // Game state
+  // Room / game state
+  let gameStatus = 'idle'; // 'idle' | 'playing' | 'finished'
   let board = createEmptyBoard();
   let turn = BLACK;
   let lastMove = null;
   let history = [];
   let moves = [];
   let currentHandicap = 0;
-  let gameStarted = false;
+  let whitePlayer = 'dad'; // 'dad' = 김연성(아빠), 'me' = 김철호(나)
   let remoteCanUndo = false;
-  let lastResultText = '';
+  let lastResult = null;
 
-  // Single-room WebSocket state
+  // Time tracking (no time limit, pure tracking)
+  let timeMs = { dad: 0, me: 0 };
+  let turnStartedAt = null;
+  let serverClockOffsetMs = 0;
+
+  // Setup draft state
+  let draftHandicap = 4;
+  let draftWhitePlayer = 'dad';
+
+  // WebSocket state
   let ws = null;
   let wsConnected = false;
   let wsPeers = 0;
   let onlinePlayers = [];
   let reconnectTimer = null;
   let pingTimer = null;
-  let hasSyncedOnce = false;
+  let userOpenedMenu = false;
 
-  // Save form state
+  // Save modal state
   let selectedWinner = 'dad';
   let manualFromRecords = false;
 
@@ -127,10 +157,35 @@
   function savePlayer(player) {
     currentPlayer = player === 'me' ? 'me' : 'dad';
     localStorage.setItem(PLAYER_KEY, currentPlayer);
-    switchPlayerBtn.textContent = PLAYER_LABELS[currentPlayer];
+    updatePlayerButtons();
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({ type: 'set_player', player: currentPlayer }));
     }
+  }
+
+  function updatePlayerButtons() {
+    const label = currentPlayer ? PLAYER_LABELS[currentPlayer] : '이름 선택';
+    switchPlayerBtn.textContent = label;
+    switchFromFinishedBtn.textContent = label;
+  }
+
+  function getBlackPlayer(wp = whitePlayer) {
+    return wp === 'dad' ? 'me' : 'dad';
+  }
+
+  function getTurnPlayer(t = turn, wp = whitePlayer) {
+    return t === WHITE ? wp : getBlackPlayer(wp);
+  }
+
+  function isRemoteTwoPlayer() {
+    return onlinePlayers.includes('dad') && onlinePlayers.includes('me');
+  }
+
+  function canLocalPlayerMove() {
+    if (gameStatus !== 'playing') return false;
+    if (!isRemoteTwoPlayer()) return true;
+    if (!currentPlayer) return false;
+    return currentPlayer === getTurnPlayer();
   }
 
   function createEmptyBoard() {
@@ -155,6 +210,16 @@
     return Number(h) === 0 ? '호선' : `${h}점`;
   }
 
+  function formatDuration(totalSec) {
+    const s = Math.max(0, Math.floor(Number(totalSec) || 0));
+    const hrs = Math.floor(s / 3600);
+    const mins = Math.floor((s % 3600) / 60);
+    const secs = s % 60;
+    const mm = String(mins).padStart(2, '0');
+    const ss = String(secs).padStart(2, '0');
+    return hrs > 0 ? `${hrs}:${mm}:${ss}` : `${mm}:${ss}`;
+  }
+
   function formatDate(iso) {
     const d = new Date(iso);
     if (Number.isNaN(d.getTime())) return '';
@@ -162,6 +227,22 @@
     const m = String(d.getMonth() + 1).padStart(2, '0');
     const day = String(d.getDate()).padStart(2, '0');
     return `${y}.${m}.${day}`;
+  }
+
+  function getCurrentElapsedMs(player) {
+    let total = Number(timeMs[player]) || 0;
+    if (gameStatus === 'playing' && turnStartedAt && getTurnPlayer() === player) {
+      const now = Date.now() + serverClockOffsetMs;
+      total += Math.max(0, now - turnStartedAt);
+    }
+    return total;
+  }
+
+  function updateClockDisplay() {
+    const tp = getTurnPlayer();
+    hudTurnName.textContent = PLAYER_SHORT[tp] || '';
+    const secs = Math.floor(getCurrentElapsedMs(tp) / 1000);
+    hudTurnTime.textContent = formatDuration(secs);
   }
 
   function getGroupAndLiberties(b, startX, startY) {
@@ -278,14 +359,17 @@
   function tryPlaceStone(x, y) {
     if (!inBounds(x, y)) return false;
     if (board[idx(x, y)] !== EMPTY) return false;
+    if (!canLocalPlayerMove()) {
+      triggerShake();
+      return false;
+    }
 
-    // When connected to the single shared room, let the server be the source of truth
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({ type: 'place_stone', x, y }));
       return true;
     }
 
-    // Seamless local fallback if offline or running without Worker backend
+    // Local fallback when offline
     const nextBoard = new Uint8Array(board);
     const color = turn;
     const opponent = color === BLACK ? WHITE : BLACK;
@@ -321,6 +405,13 @@
       }
     }
 
+    const now = Date.now();
+    if (turnStartedAt) {
+      const tp = getTurnPlayer();
+      timeMs[tp] = (timeMs[tp] || 0) + Math.max(0, now - turnStartedAt);
+    }
+    turnStartedAt = now;
+
     history.push({
       board: new Uint8Array(board),
       turn,
@@ -341,11 +432,20 @@
   }
 
   function undo() {
+    if (gameStatus !== 'playing') return;
     if (ws && ws.readyState === WebSocket.OPEN) {
       if (remoteCanUndo) ws.send(JSON.stringify({ type: 'undo' }));
       return;
     }
     if (history.length === 0) return;
+
+    const now = Date.now();
+    if (turnStartedAt) {
+      const tp = getTurnPlayer();
+      timeMs[tp] = (timeMs[tp] || 0) + Math.max(0, now - turnStartedAt);
+    }
+    turnStartedAt = now;
+
     const prev = history.pop();
     board = new Uint8Array(prev.board);
     turn = prev.turn;
@@ -356,22 +456,26 @@
     render();
   }
 
-  function startNewGame(handicap) {
-    const h = Number(handicap) || 0;
-    lastResultText = '';
+  function startNewGame() {
+    const h = Number(draftHandicap) || 0;
+    const wp = draftWhitePlayer === 'me' ? 'me' : 'dad';
 
     if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ type: 'new_game', handicap: h }));
-      hideSetupOverlay();
+      ws.send(JSON.stringify({ type: 'new_game', handicap: h, whitePlayer: wp }));
+      hideAllModals();
       return;
     }
 
     currentHandicap = h;
+    whitePlayer = wp;
     board = createEmptyBoard();
     history = [];
     moves = [];
     lastMove = null;
     previewPos = null;
+    lastResult = null;
+    timeMs = { dad: 0, me: 0 };
+    turnStartedAt = Date.now();
 
     const points = HANDICAP_POINTS[h] || [];
     for (const [x, y] of points) {
@@ -379,9 +483,9 @@
     }
 
     turn = points.length >= 2 ? WHITE : BLACK;
-    gameStarted = true;
+    gameStatus = 'playing';
 
-    hideSetupOverlay();
+    hideAllModals();
     updateHud();
     saveLocalState();
     render();
@@ -431,8 +535,13 @@
         return;
       }
 
+      if (typeof msg.serverNow === 'number') {
+        serverClockOffsetMs = msg.serverNow - Date.now();
+      }
+
       if (msg.type === 'pong') {
         wsPeers = Number(msg.peers) || 1;
+        if (Array.isArray(msg.onlinePlayers)) onlinePlayers = msg.onlinePlayers;
         updateHud();
         return;
       }
@@ -446,57 +555,43 @@
         const s = msg.state;
         wsPeers = Number(msg.peers) || 1;
         onlinePlayers = Array.isArray(msg.onlinePlayers) ? msg.onlinePlayers : [];
+        gameStatus = s.status || 'idle';
         board = Uint8Array.from(s.board);
         turn = s.turn === WHITE ? WHITE : BLACK;
         currentHandicap = Number(s.handicap) || 0;
-        gameStarted = Boolean(s.started);
+        whitePlayer = s.whitePlayer === 'me' ? 'me' : 'dad';
         lastMove = s.lastMove && inBounds(s.lastMove.x, s.lastMove.y)
           ? { x: s.lastMove.x, y: s.lastMove.y }
           : null;
         remoteCanUndo = Boolean(s.canUndo);
         moves = Array.isArray(s.moves) ? s.moves : [];
-        hasSyncedOnce = true;
+        timeMs = s.timeMs || { dad: 0, me: 0 };
+        turnStartedAt = s.turnStartedAt || null;
+        lastResult = s.lastResult || msg.lastResult || null;
 
         if (msg.event === 'move') {
           playStoneSound(msg.color || turn, Number(msg.capturedCount) || 0);
         }
 
-        if (msg.event === 'new_game') {
-          lastResultText = '';
-          if (currentPlayer) {
-            hideSetupOverlay();
-            saveResultOverlay.classList.add('hidden');
-            recordsOverlay.classList.add('hidden');
-          }
-        }
-
-        if (msg.event === 'game_finished') {
-          if (msg.lastResult) {
-            const wLabel = PLAYER_LABELS[msg.lastResult.winner] || '';
-            const resLabel = msg.lastResult.result_text || '불계';
-            lastResultText = wLabel ? `${wLabel} 승 · ${resLabel} 기록됨` : '기록됨';
-          }
-          if (currentPlayer) {
-            saveResultOverlay.classList.add('hidden');
-            recordsOverlay.classList.add('hidden');
-            showSetupOverlay();
+        if (msg.event === 'new_game' && currentPlayer) {
+          userOpenedMenu = false;
+          hideAllModals();
+        } else if (msg.event === 'game_finished' && currentPlayer) {
+          userOpenedMenu = false;
+          showFinishedOverlay();
+        } else if (currentPlayer && recordsOverlay.classList.contains('hidden') && saveResultOverlay.classList.contains('hidden')) {
+          if (gameStatus === 'playing') {
+            if (!userOpenedMenu) hideAllModals();
+          } else if (gameStatus === 'finished') {
+            if (!userOpenedMenu) showFinishedOverlay();
+          } else if (gameStatus === 'idle') {
+            showSetupOverlay(false);
           }
         }
 
         updateHud();
         saveLocalState();
         render();
-
-        // On initial sync, show board if game is active, otherwise show handicap picker
-        if (currentPlayer && recordsOverlay.classList.contains('hidden') && saveResultOverlay.classList.contains('hidden')) {
-          if (gameStarted && msg.event !== 'game_finished') {
-            if (!setupOverlay.classList.contains('hidden') && !hasUserOpenedMenu()) {
-              hideSetupOverlay();
-            }
-          } else if (!gameStarted) {
-            showSetupOverlay();
-          }
-        }
       }
     });
 
@@ -506,7 +601,6 @@
       wsPeers = 0;
       onlinePlayers = [];
       updateHud();
-
       reconnectTimer = setTimeout(connectSharedRoom, 3000);
     });
 
@@ -516,21 +610,16 @@
     });
   }
 
-  let userOpenedMenu = false;
-  function hasUserOpenedMenu() {
-    return userOpenedMenu;
-  }
-
   function updateHud() {
     turnStone.classList.toggle('black', turn === BLACK);
     turnStone.classList.toggle('white', turn === WHITE);
 
-    const canUndo = ws && ws.readyState === WebSocket.OPEN ? remoteCanUndo : history.length > 0;
+    const canUndo = gameStatus === 'playing' && (ws && ws.readyState === WebSocket.OPEN ? remoteCanUndo : history.length > 0);
     undoBtn.disabled = !canUndo;
 
     connDot.classList.remove('connected', 'waiting');
     if (wsConnected) {
-      connDot.classList.add(wsPeers >= 2 ? 'connected' : 'waiting');
+      connDot.classList.add(isRemoteTwoPlayer() ? 'connected' : 'waiting');
     }
 
     const otherNames = onlinePlayers
@@ -538,49 +627,99 @@
       .map((p) => PLAYER_LABELS[p]);
     connDot.title = wsConnected
       ? otherNames.length > 0
-        ? `${otherNames.join(', ')} 접속 중`
-        : '연결됨 (상대 대기)'
+        ? `${otherNames.join(', ')} 접속 중 (원격 대국)`
+        : '연결됨 (한 화면 대국 가능)'
       : '오프라인';
+
+    updateClockDisplay();
+  }
+
+  function hideAllModals() {
+    playerOverlay.classList.add('hidden');
+    setupOverlay.classList.add('hidden');
+    finishedOverlay.classList.add('hidden');
+    recordsOverlay.classList.add('hidden');
+    saveResultOverlay.classList.add('hidden');
   }
 
   function showPlayerPicker() {
-    setupOverlay.classList.add('hidden');
-    recordsOverlay.classList.add('hidden');
-    saveResultOverlay.classList.add('hidden');
+    hideAllModals();
     playerOverlay.classList.remove('hidden');
   }
 
-  function showSetupOverlay(fromMenu = false) {
-    if (fromMenu) userOpenedMenu = true;
-    switchPlayerBtn.textContent = currentPlayer ? PLAYER_LABELS[currentPlayer] : '이름 선택';
-    resumeBtn.classList.toggle('hidden', !gameStarted);
-    openSaveResultBtn.classList.toggle('hidden', !gameStarted);
+  function syncDraftControls() {
+    for (const btn of handicapGrid.querySelectorAll('.handicap-btn')) {
+      btn.classList.toggle('active', Number(btn.dataset.handicap) === draftHandicap);
+    }
+    for (const btn of whitePicker.querySelectorAll('.seg-btn')) {
+      btn.classList.toggle('active', btn.dataset.white === draftWhitePlayer);
+    }
+  }
 
-    if (lastResultText) {
-      lastResultBanner.textContent = lastResultText;
-      lastResultBanner.classList.remove('hidden');
+  function showSetupOverlay(fromMenu = false) {
+    userOpenedMenu = fromMenu;
+    updatePlayerButtons();
+
+    if (fromMenu && gameStatus === 'playing') {
+      draftHandicap = currentHandicap;
+      draftWhitePlayer = whitePlayer;
+      activeMatchMeta.textContent = `진행 중 · ${formatHandicap(currentHandicap)} · 백 ${PLAYER_LABELS[whitePlayer]}`;
+      activeMatchMeta.classList.remove('hidden');
+      openSaveResultBtn.classList.remove('hidden');
+      resumeBtn.classList.remove('hidden');
+      startGameBtn.textContent = '새 게임 시작';
     } else {
-      lastResultBanner.classList.add('hidden');
+      activeMatchMeta.classList.add('hidden');
+      openSaveResultBtn.classList.add('hidden');
+      resumeBtn.classList.add('hidden');
+      startGameBtn.textContent = '게임 시작';
     }
 
-    playerOverlay.classList.add('hidden');
+    syncDraftControls();
+    hideAllModals();
     setupOverlay.classList.remove('hidden');
   }
 
-  function hideSetupOverlay() {
-    userOpenedMenu = false;
-    setupOverlay.classList.add('hidden');
+  function showFinishedOverlay() {
+    updatePlayerButtons();
+    const res = lastResult || {};
+    const winnerName = PLAYER_LABELS[res.winner] || '김연성';
+    const resultLabel = res.result_text || '불계';
+    finishedTitle.textContent = `${winnerName} 승 · ${resultLabel}`;
+
+    const wpLabel = PLAYER_LABELS[res.white_player || whitePlayer] || '김연성';
+    const hLabel = formatHandicap(res.handicap ?? currentHandicap);
+    const metaParts = [hLabel, `백 ${wpLabel}`];
+    if (res.moves_count > 0) metaParts.push(`${res.moves_count}수`);
+    finishedMeta.textContent = metaParts.join(' · ');
+
+    finishedDadTime.textContent = formatDuration(res.dad_seconds || 0);
+    finishedMeTime.textContent = formatDuration(res.me_seconds || 0);
+
+    if (res.memo) {
+      finishedMemo.textContent = res.memo;
+      finishedMemo.classList.remove('hidden');
+    } else {
+      finishedMemo.classList.add('hidden');
+    }
+
+    hideAllModals();
+    finishedOverlay.classList.remove('hidden');
   }
 
-  // Local state persistence (offline safety)
+  // Local persistence
   function saveLocalState() {
     try {
       const payload = {
+        gameStatus,
         board: Array.from(board),
         turn,
         lastMove,
         handicap: currentHandicap,
-        gameStarted,
+        whitePlayer,
+        timeMs,
+        turnStartedAt,
+        lastResult,
         moves: moves.slice(-450),
         history: history.slice(-300).map((item) => ({
           board: Array.from(item.board),
@@ -596,18 +735,20 @@
   function loadLocalState() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return false;
+      if (!raw) return;
       const data = JSON.parse(raw);
-      if (!data || !Array.isArray(data.board) || data.board.length !== SIZE * SIZE) {
-        return false;
-      }
+      if (!data || !Array.isArray(data.board) || data.board.length !== SIZE * SIZE) return;
+      gameStatus = data.gameStatus || 'idle';
       board = Uint8Array.from(data.board);
       turn = data.turn === WHITE ? WHITE : BLACK;
       lastMove = data.lastMove && inBounds(data.lastMove.x, data.lastMove.y)
         ? { x: data.lastMove.x, y: data.lastMove.y }
         : null;
       currentHandicap = Number(data.handicap) || 0;
-      gameStarted = Boolean(data.gameStarted);
+      whitePlayer = data.whitePlayer === 'me' ? 'me' : 'dad';
+      timeMs = data.timeMs || { dad: 0, me: 0 };
+      turnStartedAt = data.turnStartedAt || null;
+      lastResult = data.lastResult || null;
       moves = Array.isArray(data.moves) ? data.moves : [];
       history = Array.isArray(data.history)
         ? data.history.map((item) => ({
@@ -617,10 +758,7 @@
             key: item.key || '',
           }))
         : [];
-      return gameStarted;
-    } catch {
-      return false;
-    }
+    } catch {}
   }
 
   // Lifetime game logs API (D1 primary, localStorage fallback)
@@ -723,7 +861,7 @@
 
       const badge = document.createElement('span');
       badge.className = `winner-badge ${g.winner === 'dad' ? 'dad' : 'me'}`;
-      badge.textContent = `${PLAYER_LABELS[g.winner] || '김철호'} 승`;
+      badge.textContent = `${PLAYER_LABELS[g.winner] || '김연성'} 승`;
 
       const resText = document.createElement('span');
       resText.className = 'record-result';
@@ -734,7 +872,9 @@
       const meta = document.createElement('div');
       meta.className = 'record-meta';
       const parts = [formatDate(g.played_at), formatHandicap(g.handicap)];
+      if (g.white_player) parts.push(`백 ${PLAYER_LABELS[g.white_player]}`);
       if (g.moves_count > 0) parts.push(`${g.moves_count}수`);
+      if (g.duration_sec > 0) parts.push(`${formatDuration(g.duration_sec)}`);
       if (g.memo) parts.push(g.memo);
       meta.textContent = parts.filter(Boolean).join(' · ');
 
@@ -761,9 +901,8 @@
     resultHandicap.value = String(currentHandicap || 0);
     resultText.value = '불계';
     resultMemo.value = '';
-    saveResultSubmit.textContent = fromRecords ? '저장' : '저장하고 다음 판';
+    saveResultSubmit.textContent = fromRecords ? '저장' : '저장하고 대국 종료';
 
-    // Default winner selector to current player if known
     selectedWinner = currentPlayer === 'me' ? 'me' : 'dad';
     for (const el of winnerToggle.querySelectorAll('.seg-btn')) {
       el.classList.toggle('active', el.dataset.winner === selectedWinner);
@@ -841,8 +980,8 @@
       260,
       Math.floor(
         isLandscape
-          ? Math.min(maxByHeight, vw - 132)
-          : Math.min(maxByWidth, vh - 132)
+          ? Math.min(maxByHeight, vw - 144)
+          : Math.min(maxByWidth, vh - 144)
       )
     );
 
@@ -987,7 +1126,7 @@
       }
     }
 
-    if (previewPos && inBounds(previewPos.x, previewPos.y)) {
+    if (previewPos && inBounds(previewPos.x, previewPos.y) && canLocalPlayerMove()) {
       if (board[idx(previewPos.x, previewPos.y)] === EMPTY) {
         const { px, py } = gridToPixel(previewPos.x, previewPos.y);
         ctx.save();
@@ -1011,9 +1150,15 @@
   canvas.addEventListener('pointerdown', (e) => {
     if (!playerOverlay.classList.contains('hidden')) return;
     if (!setupOverlay.classList.contains('hidden')) return;
+    if (!finishedOverlay.classList.contains('hidden')) return;
     if (!recordsOverlay.classList.contains('hidden')) return;
     if (!saveResultOverlay.classList.contains('hidden')) return;
     if (activePointerId !== null) return;
+
+    if (!canLocalPlayerMove()) {
+      triggerShake();
+      return;
+    }
 
     activePointerId = e.pointerId;
     canvas.setPointerCapture(e.pointerId);
@@ -1056,34 +1201,55 @@
 
   document.addEventListener('gesturestart', (e) => e.preventDefault(), { passive: false });
 
-  // Player picker
+  // Events
   playerOverlay.addEventListener('click', (e) => {
     const btn = e.target.closest('.player-btn');
     if (!btn) return;
     savePlayer(btn.dataset.player);
     playerOverlay.classList.add('hidden');
-    if (gameStarted) {
-      hideSetupOverlay();
+    if (gameStatus === 'playing') {
+      hideAllModals();
+    } else if (gameStatus === 'finished') {
+      showFinishedOverlay();
     } else {
       showSetupOverlay(false);
     }
     updateHud();
   });
 
-  switchPlayerBtn.addEventListener('click', showPlayerPicker);
-
   handicapGrid.addEventListener('click', (e) => {
     const btn = e.target.closest('.handicap-btn');
     if (!btn) return;
-    startNewGame(btn.dataset.handicap);
+    draftHandicap = Number(btn.dataset.handicap) || 0;
+    syncDraftControls();
   });
+
+  whitePicker.addEventListener('click', (e) => {
+    const btn = e.target.closest('.seg-btn');
+    if (!btn) return;
+    draftWhitePlayer = btn.dataset.white === 'me' ? 'me' : 'dad';
+    syncDraftControls();
+  });
+
+  startGameBtn.addEventListener('click', startNewGame);
 
   resumeBtn.addEventListener('click', () => {
-    if (gameStarted) hideSetupOverlay();
+    if (gameStatus === 'playing') {
+      userOpenedMenu = false;
+      hideAllModals();
+    }
   });
 
+  switchPlayerBtn.addEventListener('click', showPlayerPicker);
+  switchFromFinishedBtn.addEventListener('click', showPlayerPicker);
+  newFromFinishedBtn.addEventListener('click', () => showSetupOverlay(false));
+  recordsFromFinishedBtn.addEventListener('click', openRecordsModal);
+
   undoBtn.addEventListener('click', undo);
-  menuBtn.addEventListener('click', () => showSetupOverlay(true));
+  menuBtn.addEventListener('click', () => {
+    if (gameStatus === 'finished') showFinishedOverlay();
+    else showSetupOverlay(true);
+  });
 
   openRecordsBtn.addEventListener('click', openRecordsModal);
   closeRecordsBtn.addEventListener('click', () => recordsOverlay.classList.add('hidden'));
@@ -1109,13 +1275,21 @@
 
   saveResultForm.addEventListener('submit', async (e) => {
     e.preventDefault();
+
+    const dadSec = Math.round(getCurrentElapsedMs('dad') / 1000);
+    const meSec = Math.round(getCurrentElapsedMs('me') / 1000);
+
     const entry = {
       handicap: Number(resultHandicap.value) || 0,
       winner: selectedWinner,
+      white_player: manualFromRecords ? null : whitePlayer,
       result_text: resultText.value.trim() || '불계',
       moves_count: manualFromRecords ? 0 : moves.length,
+      dad_seconds: manualFromRecords ? 0 : dadSec,
+      me_seconds: manualFromRecords ? 0 : meSec,
+      duration_sec: manualFromRecords ? 0 : dadSec + meSec,
       moves: !manualFromRecords && moves.length > 0 ? moves : null,
-      mode: wsConnected ? 'remote' : 'local',
+      mode: isRemoteTwoPlayer() ? 'remote' : 'local',
       memo: resultMemo.value.trim() || null,
     };
 
@@ -1127,24 +1301,34 @@
       return;
     }
 
-    // Automatically advance to the next game!
-    lastResultText = `${PLAYER_LABELS[entry.winner]} 승 · ${entry.result_text} 기록됨`;
+    lastResult = {
+      winner: entry.winner,
+      result_text: entry.result_text,
+      handicap: entry.handicap,
+      white_player: entry.white_player,
+      moves_count: entry.moves_count,
+      dad_seconds: entry.dad_seconds,
+      me_seconds: entry.me_seconds,
+      duration_sec: entry.duration_sec,
+      memo: entry.memo,
+    };
+
     if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({
-        type: 'game_finished',
-        lastResult: { winner: entry.winner, result_text: entry.result_text },
-      }));
+      ws.send(JSON.stringify({ type: 'game_finished', lastResult }));
     } else {
+      gameStatus = 'finished';
       board = createEmptyBoard();
       history = [];
       moves = [];
       lastMove = null;
-      gameStarted = false;
       saveLocalState();
       render();
-      showSetupOverlay(false);
+      showFinishedOverlay();
     }
   });
+
+  // Live unlimited turn clock tick
+  setInterval(updateClockDisplay, 1000);
 
   window.addEventListener('resize', resize);
   window.addEventListener('orientationchange', () => setTimeout(resize, 120));
@@ -1158,13 +1342,16 @@
   // Boot
   resize();
   loadLocalState();
+  updatePlayerButtons();
   updateHud();
   connectSharedRoom();
 
   if (!currentPlayer) {
     showPlayerPicker();
-  } else if (gameStarted) {
-    hideSetupOverlay();
+  } else if (gameStatus === 'playing') {
+    hideAllModals();
+  } else if (gameStatus === 'finished') {
+    showFinishedOverlay();
   } else {
     showSetupOverlay(false);
   }
