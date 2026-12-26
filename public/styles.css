@@ -12,7 +12,7 @@
   --accent-dark: #8e5a24;
   --online: #49b36b;
   --waiting: #e2a442;
-  --offline: #c65345;
+  --offline: #a08972;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-right: env(safe-area-inset-right, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
@@ -159,7 +159,6 @@ body {
   box-shadow: 0 2px 5px rgba(0, 0, 0, 0.45), inset 0 -2px 3px rgba(0, 0, 0, 0.12);
 }
 
-/* Tiny connection status dot shown only in remote mode */
 .conn-dot {
   position: absolute;
   right: 2px;
@@ -241,10 +240,11 @@ body {
   pointer-events: none;
 }
 
+.player-card,
 .setup-card,
 .modal-card {
-  width: min(92vw, 430px);
-  padding: 28px 24px 22px;
+  width: min(92vw, 420px);
+  padding: 30px 24px 24px;
   border-radius: 24px;
   background: var(--surface-strong);
   color: var(--text-dark);
@@ -265,84 +265,58 @@ body {
   color: #2c1e12;
 }
 
-/* Mode switch */
-.mode-switch {
+/* Player picker */
+.player-subtitle {
+  font-size: 1.05rem;
+  color: var(--text-muted);
+  margin-top: -8px;
+}
+
+.player-grid {
+  width: 100%;
   display: grid;
   grid-template-columns: 1fr 1fr;
-  width: 100%;
-  background: rgba(92, 62, 31, 0.11);
-  border-radius: 12px;
-  padding: 4px;
-  gap: 4px;
+  gap: 14px;
+  margin-top: 4px;
 }
 
-.mode-btn {
+.player-btn {
   appearance: none;
-  border: none;
-  border-radius: 9px;
-  background: transparent;
-  color: #6b4e32;
-  font-size: 0.98rem;
-  font-weight: 600;
-  padding: 9px 10px;
+  border: 1px solid rgba(92, 62, 31, 0.24);
+  border-radius: 18px;
+  background: #fff9ee;
+  color: #2b1d12;
+  font-size: 1.4rem;
+  font-weight: 700;
+  padding: 28px 12px;
   cursor: pointer;
-  transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+  box-shadow: 0 4px 0 rgba(92, 62, 31, 0.16);
+  transition: transform 0.1s ease, background 0.15s ease, color 0.15s ease;
 }
 
-.mode-btn.active {
-  background: #fffaf0;
-  color: #2a1c10;
-  box-shadow: 0 2px 6px rgba(60, 38, 16, 0.14);
-}
-
-/* Remote room bar */
-.remote-bar {
-  width: 100%;
-  display: flex;
-  gap: 8px;
-}
-
-.room-input {
-  flex: 1;
-  min-width: 0;
-  border: 1px solid rgba(92, 62, 31, 0.25);
-  border-radius: 12px;
-  background: #fffdf8;
-  color: var(--text-dark);
-  font-size: 1rem;
-  padding: 10px 12px;
-  outline: none;
-  user-select: text;
-  -webkit-user-select: text;
-}
-
-.room-input:focus {
-  border-color: var(--accent);
-}
-
-.room-join-btn {
-  appearance: none;
-  border: none;
-  border-radius: 12px;
+.player-btn:active {
+  transform: translateY(2px) scale(0.98);
   background: var(--accent);
   color: #fffaf0;
-  font-size: 0.98rem;
-  font-weight: 600;
-  padding: 10px 18px;
-  cursor: pointer;
-  white-space: nowrap;
 }
 
-.room-join-btn:active {
-  background: var(--accent-dark);
+@media (hover: hover) {
+  .player-btn:hover {
+    background: #f5e6ca;
+    border-color: rgba(92, 62, 31, 0.4);
+  }
 }
 
-.remote-hint {
+.status-banner {
   width: 100%;
-  font-size: 0.85rem;
-  color: var(--text-muted);
   text-align: center;
-  margin-top: -10px;
+  font-size: 0.94rem;
+  font-weight: 600;
+  color: #3f2d1b;
+  background: rgba(184, 124, 58, 0.15);
+  border-radius: 12px;
+  padding: 9px 12px;
+  margin-top: -4px;
 }
 
 .handicap-grid {
@@ -379,37 +353,55 @@ body {
   }
 }
 
+.finish-game-btn {
+  width: 100%;
+  appearance: none;
+  border: none;
+  border-radius: 14px;
+  background: #2e2014;
+  color: #f6ecd9;
+  font-size: 1rem;
+  font-weight: 600;
+  padding: 13px 16px;
+  cursor: pointer;
+  transition: opacity 0.15s ease, transform 0.1s ease;
+}
+
+.finish-game-btn:active {
+  transform: scale(0.98);
+  opacity: 0.9;
+}
+
 .setup-footer {
   width: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
   flex-wrap: wrap;
-  gap: 8px;
-  padding-top: 2px;
+  gap: 6px;
 }
 
 .text-btn {
   appearance: none;
   border: none;
   background: transparent;
-  color: #6b4e32;
-  font-size: 0.95rem;
+  color: #5f442a;
+  font-size: 0.94rem;
   font-weight: 600;
-  padding: 8px 14px;
+  padding: 8px 13px;
   border-radius: 999px;
   cursor: pointer;
   transition: background 0.15s ease, color 0.15s ease;
 }
 
-.text-btn.accent {
-  color: var(--accent-dark);
-  background: rgba(184, 124, 58, 0.14);
+.text-btn.subtle {
+  color: #8f7255;
+  font-weight: 500;
 }
 
 .text-btn:hover,
 .text-btn:active {
-  background: rgba(92, 62, 31, 0.12);
+  background: rgba(92, 62, 31, 0.11);
   color: #2e2014;
 }
 

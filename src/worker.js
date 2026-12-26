@@ -75,7 +75,7 @@ function getGroupAndLiberties(board, startX, startY) {
   return { stones, liberties };
 }
 
-function createInitialRoomState(handicap = 0) {
+function createInitialRoomState(handicap = 0, started = false) {
   const h = HANDICAP_POINTS[handicap] ? Number(handicap) : 0;
   const board = new Array(SIZE * SIZE).fill(EMPTY);
   const points = HANDICAP_POINTS[h] || [];
@@ -86,6 +86,7 @@ function createInitialRoomState(handicap = 0) {
     board,
     turn: points.length >= 2 ? WHITE : BLACK,
     handicap: h,
+    started,
     lastMove: null,
     history: [],
     moves: [],
@@ -103,12 +104,7 @@ function json(data, status = 200) {
   });
 }
 
-function sanitizeRoomCode(raw) {
-  return (raw || 'family')
-    .toLowerCase()
-    .replace(/[^a-z0-9가-힣_-]/g, '')
-    .slice(0, 32) || 'family';
-}
+const SINGLE_ROOM_ID = 'main';
 
 export class GameRoom {
   constructor(ctx, env) {
@@ -121,9 +117,12 @@ export class GameRoom {
     if (this.state) return this.state;
     const saved = await this.ctx.storage.get('roomState');
     if (saved && Array.isArray(saved.board) && saved.board.length === SIZE * SIZE) {
+      if (typeof saved.started !== 'boolean') {
+        saved.started = (saved.moves && saved.moves.length > 0) || saved.handicap > 0;
+      }
       this.state = saved;
     } else {
-      this.state = createInitialRoomState(0);
+      this.state = createInitialRoomState(0, false);
     }
     return this.state;
   }
@@ -131,11 +130,23 @@ export class GameRoom {
   async saveState() {
     if (!this.state) return;
     this.state.updatedAt = Date.now();
-    // Keep undo stack reasonable in storage
     if (this.state.history.length > 320) {
       this.state.history = this.state.history.slice(-320);
     }
     await this.ctx.storage.put('roomState', this.state);
+  }
+
+  getOnlinePlayers() {
+    const players = new Set();
+    for (const ws of this.ctx.getWebSockets()) {
+      try {
+        const meta = ws.deserializeAttachment();
+        if (meta && (meta.player === 'dad' || meta.player === 'me')) {
+          players.add(meta.player);
+        }
+      } catch {}
+    }
+    return Array.from(players);
   }
 
   getSyncPayload(type = 'sync', extra = {}) {
@@ -143,10 +154,12 @@ export class GameRoom {
     return JSON.stringify({
       type,
       peers: sockets.length,
+      onlinePlayers: this.getOnlinePlayers(),
       state: {
         board: this.state.board,
         turn: this.state.turn,
         handicap: this.state.handicap,
+        started: Boolean(this.state.started),
         lastMove: this.state.lastMove,
         canUndo: this.state.history.length > 0,
         movesCount: this.state.moves.length,
@@ -218,12 +231,33 @@ export class GameRoom {
       return;
     }
 
+    if (msg.type === 'set_player') {
+      const player = msg.player === 'dad' ? 'dad' : msg.player === 'me' ? 'me' : null;
+      if (player) {
+        try {
+          ws.serializeAttachment({ player });
+        } catch {}
+        this.broadcast('sync', { event: 'peer_change' });
+      }
+      return;
+    }
+
     if (msg.type === 'new_game') {
       const h = Number(msg.handicap);
       const handicap = HANDICAP_POINTS[h] ? h : 0;
-      this.state = createInitialRoomState(handicap);
+      this.state = createInitialRoomState(handicap, true);
       await this.saveState();
       this.broadcast('sync', { event: 'new_game' });
+      return;
+    }
+
+    if (msg.type === 'game_finished') {
+      this.state = createInitialRoomState(this.state.handicap || 0, false);
+      await this.saveState();
+      this.broadcast('sync', {
+        event: 'game_finished',
+        lastResult: msg.lastResult || null,
+      });
       return;
     }
 
@@ -322,10 +356,9 @@ export default {
       return json({ ok: true, hasDb: Boolean(env.DB), hasRoom: Boolean(env.GAME_ROOM) });
     }
 
-    // Remote WebSocket room endpoint
-    if (pathname.startsWith('/api/room/')) {
-      const code = sanitizeRoomCode(decodeURIComponent(pathname.slice('/api/room/'.length)));
-      const id = env.GAME_ROOM.idFromName(code);
+    // Single shared WebSocket room endpoint
+    if (pathname === '/api/room' || pathname.startsWith('/api/room/')) {
+      const id = env.GAME_ROOM.idFromName(SINGLE_ROOM_ID);
       const stub = env.GAME_ROOM.get(id);
       return stub.fetch(request);
     }

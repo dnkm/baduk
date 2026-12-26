@@ -5,9 +5,15 @@
   const EMPTY = 0;
   const BLACK = 1;
   const WHITE = 2;
-  const STORAGE_KEY = 'baduk_minimal_state_v2';
+
+  const PLAYER_KEY = 'baduk_player_v3';
+  const STORAGE_KEY = 'baduk_minimal_state_v3';
   const LOCAL_LOGS_KEY = 'baduk_lifetime_logs_fallback_v1';
-  const ROOM_KEY = 'baduk_last_room_v1';
+
+  const PLAYER_LABELS = {
+    dad: '김철호',
+    me: '김연성',
+  };
 
   const STAR_POINTS = [
     [3, 3], [9, 3], [15, 3],
@@ -41,19 +47,16 @@
   const turnStone = document.getElementById('turnStone');
   const connDot = document.getElementById('connDot');
   const undoBtn = document.getElementById('undoBtn');
-  const newGameBtn = document.getElementById('newGameBtn');
+  const menuBtn = document.getElementById('menuBtn');
 
+  const playerOverlay = document.getElementById('playerOverlay');
   const setupOverlay = document.getElementById('setupOverlay');
-  const modeLocalBtn = document.getElementById('modeLocalBtn');
-  const modeRemoteBtn = document.getElementById('modeRemoteBtn');
-  const remoteBar = document.getElementById('remoteBar');
-  const roomCodeInput = document.getElementById('roomCodeInput');
-  const roomJoinBtn = document.getElementById('roomJoinBtn');
-  const remoteHint = document.getElementById('remoteHint');
+  const lastResultBanner = document.getElementById('lastResultBanner');
   const handicapGrid = document.getElementById('handicapGrid');
-  const openRecordsBtn = document.getElementById('openRecordsBtn');
   const openSaveResultBtn = document.getElementById('openSaveResultBtn');
+  const openRecordsBtn = document.getElementById('openRecordsBtn');
   const resumeBtn = document.getElementById('resumeBtn');
+  const switchPlayerBtn = document.getElementById('switchPlayerBtn');
 
   const recordsOverlay = document.getElementById('recordsOverlay');
   const closeRecordsBtn = document.getElementById('closeRecordsBtn');
@@ -72,30 +75,34 @@
   const resultText = document.getElementById('resultText');
   const resultChips = document.getElementById('resultChips');
   const resultMemo = document.getElementById('resultMemo');
+  const saveResultSubmit = document.getElementById('saveResultSubmit');
+
+  // Player identity ('dad' = 김철호, 'me' = 김연성)
+  let currentPlayer = loadPlayer();
 
   // Game state
-  let mode = 'local'; // 'local' | 'remote'
   let board = createEmptyBoard();
   let turn = BLACK;
   let lastMove = null;
   let history = [];
   let moves = [];
   let currentHandicap = 0;
-  let hasActiveGame = false;
+  let gameStarted = false;
   let remoteCanUndo = false;
+  let lastResultText = '';
 
-  // Remote WebSocket state
+  // Single-room WebSocket state
   let ws = null;
-  let roomCode = localStorage.getItem(ROOM_KEY) || 'dad';
-  let wsPeers = 0;
   let wsConnected = false;
+  let wsPeers = 0;
+  let onlinePlayers = [];
   let reconnectTimer = null;
   let pingTimer = null;
-  let manualDisconnect = false;
+  let hasSyncedOnce = false;
 
   // Save form state
   let selectedWinner = 'dad';
-  let returnToRecordsAfterSave = false;
+  let manualFromRecords = false;
 
   // Layout metrics
   let boardCssSize = 0;
@@ -111,6 +118,20 @@
 
   // Audio
   let audioCtx = null;
+
+  function loadPlayer() {
+    const saved = localStorage.getItem(PLAYER_KEY);
+    return saved === 'dad' || saved === 'me' ? saved : null;
+  }
+
+  function savePlayer(player) {
+    currentPlayer = player === 'me' ? 'me' : 'dad';
+    localStorage.setItem(PLAYER_KEY, currentPlayer);
+    switchPlayerBtn.textContent = PLAYER_LABELS[currentPlayer];
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'set_player', player: currentPlayer }));
+    }
+  }
 
   function createEmptyBoard() {
     return new Uint8Array(SIZE * SIZE);
@@ -251,24 +272,20 @@
         capOsc.start(now + 0.04);
         capOsc.stop(now + 0.17);
       }
-    } catch {
-      // Ignore audio failures
-    }
+    } catch {}
   }
 
   function tryPlaceStone(x, y) {
     if (!inBounds(x, y)) return false;
     if (board[idx(x, y)] !== EMPTY) return false;
 
-    if (mode === 'remote') {
-      if (!ws || ws.readyState !== WebSocket.OPEN) {
-        triggerShake();
-        return false;
-      }
+    // When connected to the single shared room, let the server be the source of truth
+    if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({ type: 'place_stone', x, y }));
       return true;
     }
 
+    // Seamless local fallback if offline or running without Worker backend
     const nextBoard = new Uint8Array(board);
     const color = turn;
     const opponent = color === BLACK ? WHITE : BLACK;
@@ -324,10 +341,8 @@
   }
 
   function undo() {
-    if (mode === 'remote') {
-      if (ws && ws.readyState === WebSocket.OPEN && remoteCanUndo) {
-        ws.send(JSON.stringify({ type: 'undo' }));
-      }
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      if (remoteCanUndo) ws.send(JSON.stringify({ type: 'undo' }));
       return;
     }
     if (history.length === 0) return;
@@ -343,23 +358,10 @@
 
   function startNewGame(handicap) {
     const h = Number(handicap) || 0;
+    lastResultText = '';
 
-    if (mode === 'remote') {
-      const code = sanitizeRoomCode(roomCodeInput.value || roomCode);
-      roomCode = code;
-      roomCodeInput.value = code;
-      localStorage.setItem(ROOM_KEY, code);
-
-      if (!ws || ws.readyState !== WebSocket.OPEN) {
-        connectRemoteRoom(code, () => {
-          if (ws && ws.readyState === WebSocket.OPEN) {
-            ws.send(JSON.stringify({ type: 'new_game', handicap: h }));
-          }
-        });
-      } else {
-        ws.send(JSON.stringify({ type: 'new_game', handicap: h }));
-      }
-      hasActiveGame = true;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'new_game', handicap: h }));
       hideSetupOverlay();
       return;
     }
@@ -377,7 +379,7 @@
     }
 
     turn = points.length >= 2 ? WHITE : BLACK;
-    hasActiveGame = true;
+    gameStarted = true;
 
     hideSetupOverlay();
     updateHud();
@@ -385,65 +387,34 @@
     render();
   }
 
-  // Remote WebSocket management (Cloudflare Durable Objects)
-  function sanitizeRoomCode(raw) {
-    return (raw || 'dad')
-      .toLowerCase()
-      .replace(/[^a-z0-9가-힣_-]/g, '')
-      .slice(0, 24) || 'dad';
-  }
-
-  function disconnectRemote() {
-    manualDisconnect = true;
+  function connectSharedRoom() {
     clearTimeout(reconnectTimer);
     clearInterval(pingTimer);
+
     if (ws) {
       try {
         ws.close();
       } catch {}
       ws = null;
     }
-    wsConnected = false;
-    wsPeers = 0;
-    updateHud();
-    updateRemoteHint();
-  }
-
-  function connectRemoteRoom(code, onOpenOnce = null) {
-    const clean = sanitizeRoomCode(code);
-    roomCode = clean;
-    localStorage.setItem(ROOM_KEY, clean);
-
-    clearTimeout(reconnectTimer);
-    clearInterval(pingTimer);
-    if (ws) {
-      manualDisconnect = true;
-      try {
-        ws.close();
-      } catch {}
-      ws = null;
-    }
-
-    manualDisconnect = false;
-    wsConnected = false;
-    updateHud();
-    updateRemoteHint('연결 중…');
 
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = `${proto}//${location.host}/api/room/${encodeURIComponent(clean)}`;
+    const wsUrl = `${proto}//${location.host}/api/room`;
 
     try {
       ws = new WebSocket(wsUrl);
     } catch {
-      updateRemoteHint('원격 서버에 연결할 수 없습니다.');
+      wsConnected = false;
+      updateHud();
       return;
     }
 
     ws.addEventListener('open', () => {
       wsConnected = true;
+      if (currentPlayer) {
+        ws.send(JSON.stringify({ type: 'set_player', player: currentPlayer }));
+      }
       updateHud();
-      updateRemoteHint();
-      if (onOpenOnce) onOpenOnce();
 
       pingTimer = setInterval(() => {
         if (ws && ws.readyState === WebSocket.OPEN) {
@@ -463,7 +434,6 @@
       if (msg.type === 'pong') {
         wsPeers = Number(msg.peers) || 1;
         updateHud();
-        updateRemoteHint();
         return;
       }
 
@@ -475,119 +445,142 @@
       if (msg.type === 'sync' && msg.state) {
         const s = msg.state;
         wsPeers = Number(msg.peers) || 1;
+        onlinePlayers = Array.isArray(msg.onlinePlayers) ? msg.onlinePlayers : [];
         board = Uint8Array.from(s.board);
         turn = s.turn === WHITE ? WHITE : BLACK;
         currentHandicap = Number(s.handicap) || 0;
+        gameStarted = Boolean(s.started);
         lastMove = s.lastMove && inBounds(s.lastMove.x, s.lastMove.y)
           ? { x: s.lastMove.x, y: s.lastMove.y }
           : null;
         remoteCanUndo = Boolean(s.canUndo);
         moves = Array.isArray(s.moves) ? s.moves : [];
-        hasActiveGame = true;
+        hasSyncedOnce = true;
 
         if (msg.event === 'move') {
           playStoneSound(msg.color || turn, Number(msg.capturedCount) || 0);
         }
 
+        if (msg.event === 'new_game') {
+          lastResultText = '';
+          if (currentPlayer) {
+            hideSetupOverlay();
+            saveResultOverlay.classList.add('hidden');
+            recordsOverlay.classList.add('hidden');
+          }
+        }
+
+        if (msg.event === 'game_finished') {
+          if (msg.lastResult) {
+            const wLabel = PLAYER_LABELS[msg.lastResult.winner] || '';
+            const resLabel = msg.lastResult.result_text || '불계';
+            lastResultText = wLabel ? `${wLabel} 승 · ${resLabel} 기록됨` : '기록됨';
+          }
+          if (currentPlayer) {
+            saveResultOverlay.classList.add('hidden');
+            recordsOverlay.classList.add('hidden');
+            showSetupOverlay();
+          }
+        }
+
         updateHud();
-        updateRemoteHint();
+        saveLocalState();
         render();
+
+        // On initial sync, show board if game is active, otherwise show handicap picker
+        if (currentPlayer && recordsOverlay.classList.contains('hidden') && saveResultOverlay.classList.contains('hidden')) {
+          if (gameStarted && msg.event !== 'game_finished') {
+            if (!setupOverlay.classList.contains('hidden') && !hasUserOpenedMenu()) {
+              hideSetupOverlay();
+            }
+          } else if (!gameStarted) {
+            showSetupOverlay();
+          }
+        }
       }
     });
 
     ws.addEventListener('close', () => {
       clearInterval(pingTimer);
       wsConnected = false;
+      wsPeers = 0;
+      onlinePlayers = [];
       updateHud();
-      updateRemoteHint(manualDisconnect ? '' : '연결이 끊겼습니다. 재연결 중…');
 
-      if (!manualDisconnect && mode === 'remote') {
-        reconnectTimer = setTimeout(() => {
-          connectRemoteRoom(roomCode);
-        }, 2500);
-      }
+      reconnectTimer = setTimeout(connectSharedRoom, 3000);
     });
 
     ws.addEventListener('error', () => {
       wsConnected = false;
       updateHud();
-      updateRemoteHint('원격 서버(Cloudflare 배포 후)에서 연결됩니다.');
     });
   }
 
-  function updateRemoteHint(overrideText = null) {
-    if (mode !== 'remote') {
-      remoteHint.classList.add('hidden');
-      return;
-    }
-    remoteHint.classList.remove('hidden');
-    if (overrideText !== null) {
-      remoteHint.textContent = overrideText;
-      return;
-    }
-    if (wsConnected) {
-      remoteHint.textContent = wsPeers >= 2
-        ? `방 "${roomCode}" 연결됨 · ${wsPeers}명 접속 중`
-        : `방 "${roomCode}" 대기 중 · 상대방 입장 대기`;
-    } else {
-      remoteHint.textContent = `방 "${roomCode}" 코드로 입장하세요.`;
-    }
-  }
-
-  function setMode(nextMode) {
-    mode = nextMode === 'remote' ? 'remote' : 'local';
-    modeLocalBtn.classList.toggle('active', mode === 'local');
-    modeLocalBtn.setAttribute('aria-selected', String(mode === 'local'));
-    modeRemoteBtn.classList.toggle('active', mode === 'remote');
-    modeRemoteBtn.setAttribute('aria-selected', String(mode === 'remote'));
-    remoteBar.classList.toggle('hidden', mode !== 'remote');
-
-    if (mode === 'remote') {
-      roomCodeInput.value = roomCode;
-      updateRemoteHint();
-    } else {
-      disconnectRemote();
-      loadLocalState();
-      render();
-    }
-    updateHud();
+  let userOpenedMenu = false;
+  function hasUserOpenedMenu() {
+    return userOpenedMenu;
   }
 
   function updateHud() {
     turnStone.classList.toggle('black', turn === BLACK);
     turnStone.classList.toggle('white', turn === WHITE);
-    undoBtn.disabled = mode === 'remote' ? !remoteCanUndo : history.length === 0;
 
-    if (mode === 'remote') {
-      connDot.classList.remove('hidden', 'connected', 'waiting');
-      if (wsConnected) {
-        connDot.classList.add(wsPeers >= 2 ? 'connected' : 'waiting');
-      }
-    } else {
-      connDot.classList.add('hidden');
+    const canUndo = ws && ws.readyState === WebSocket.OPEN ? remoteCanUndo : history.length > 0;
+    undoBtn.disabled = !canUndo;
+
+    connDot.classList.remove('connected', 'waiting');
+    if (wsConnected) {
+      connDot.classList.add(wsPeers >= 2 ? 'connected' : 'waiting');
     }
+
+    const otherNames = onlinePlayers
+      .filter((p) => p !== currentPlayer)
+      .map((p) => PLAYER_LABELS[p]);
+    connDot.title = wsConnected
+      ? otherNames.length > 0
+        ? `${otherNames.join(', ')} 접속 중`
+        : '연결됨 (상대 대기)'
+      : '오프라인';
   }
 
-  function showSetupOverlay() {
-    resumeBtn.classList.toggle('hidden', !hasActiveGame);
-    openSaveResultBtn.classList.toggle('hidden', !hasActiveGame);
+  function showPlayerPicker() {
+    setupOverlay.classList.add('hidden');
+    recordsOverlay.classList.add('hidden');
+    saveResultOverlay.classList.add('hidden');
+    playerOverlay.classList.remove('hidden');
+  }
+
+  function showSetupOverlay(fromMenu = false) {
+    if (fromMenu) userOpenedMenu = true;
+    switchPlayerBtn.textContent = currentPlayer ? PLAYER_LABELS[currentPlayer] : '이름 선택';
+    resumeBtn.classList.toggle('hidden', !gameStarted);
+    openSaveResultBtn.classList.toggle('hidden', !gameStarted);
+
+    if (lastResultText) {
+      lastResultBanner.textContent = lastResultText;
+      lastResultBanner.classList.remove('hidden');
+    } else {
+      lastResultBanner.classList.add('hidden');
+    }
+
+    playerOverlay.classList.add('hidden');
     setupOverlay.classList.remove('hidden');
   }
 
   function hideSetupOverlay() {
+    userOpenedMenu = false;
     setupOverlay.classList.add('hidden');
   }
 
-  // Local state persistence
+  // Local state persistence (offline safety)
   function saveLocalState() {
-    if (mode !== 'local') return;
     try {
       const payload = {
         board: Array.from(board),
         turn,
         lastMove,
         handicap: currentHandicap,
-        hasActiveGame,
+        gameStarted,
         moves: moves.slice(-450),
         history: history.slice(-300).map((item) => ({
           board: Array.from(item.board),
@@ -614,7 +607,7 @@
         ? { x: data.lastMove.x, y: data.lastMove.y }
         : null;
       currentHandicap = Number(data.handicap) || 0;
-      hasActiveGame = Boolean(data.hasActiveGame);
+      gameStarted = Boolean(data.gameStarted);
       moves = Array.isArray(data.moves) ? data.moves : [];
       history = Array.isArray(data.history)
         ? data.history.map((item) => ({
@@ -624,13 +617,13 @@
             key: item.key || '',
           }))
         : [];
-      return hasActiveGame;
+      return gameStarted;
     } catch {
       return false;
     }
   }
 
-  // Lifetime game logs API (D1 primary, localStorage fallback for local static previews)
+  // Lifetime game logs API (D1 primary, localStorage fallback)
   function getFallbackLogs() {
     try {
       const raw = localStorage.getItem(LOCAL_LOGS_KEY);
@@ -730,7 +723,7 @@
 
       const badge = document.createElement('span');
       badge.className = `winner-badge ${g.winner === 'dad' ? 'dad' : 'me'}`;
-      badge.textContent = g.winner === 'dad' ? '아빠 승' : '나 승';
+      badge.textContent = `${PLAYER_LABELS[g.winner] || '김철호'} 승`;
 
       const resText = document.createElement('span');
       resText.className = 'record-result';
@@ -742,7 +735,6 @@
       meta.className = 'record-meta';
       const parts = [formatDate(g.played_at), formatHandicap(g.handicap)];
       if (g.moves_count > 0) parts.push(`${g.moves_count}수`);
-      if (g.mode === 'remote') parts.push('원격');
       if (g.memo) parts.push(g.memo);
       meta.textContent = parts.filter(Boolean).join(' · ');
 
@@ -765,10 +757,18 @@
   }
 
   function openSaveResultModal(fromRecords = false) {
-    returnToRecordsAfterSave = fromRecords;
+    manualFromRecords = fromRecords;
     resultHandicap.value = String(currentHandicap || 0);
     resultText.value = '불계';
     resultMemo.value = '';
+    saveResultSubmit.textContent = fromRecords ? '저장' : '저장하고 다음 판';
+
+    // Default winner selector to current player if known
+    selectedWinner = currentPlayer === 'me' ? 'me' : 'dad';
+    for (const el of winnerToggle.querySelectorAll('.seg-btn')) {
+      el.classList.toggle('active', el.dataset.winner === selectedWinner);
+    }
+
     saveResultOverlay.classList.remove('hidden');
   }
 
@@ -1009,6 +1009,7 @@
 
   // Pointer events
   canvas.addEventListener('pointerdown', (e) => {
+    if (!playerOverlay.classList.contains('hidden')) return;
     if (!setupOverlay.classList.contains('hidden')) return;
     if (!recordsOverlay.classList.contains('hidden')) return;
     if (!saveResultOverlay.classList.contains('hidden')) return;
@@ -1055,25 +1056,21 @@
 
   document.addEventListener('gesturestart', (e) => e.preventDefault(), { passive: false });
 
-  // UI Events
-  modeLocalBtn.addEventListener('click', () => setMode('local'));
-  modeRemoteBtn.addEventListener('click', () => setMode('remote'));
-
-  roomJoinBtn.addEventListener('click', () => {
-    const code = sanitizeRoomCode(roomCodeInput.value || roomCode);
-    roomCodeInput.value = code;
-    connectRemoteRoom(code, () => {
-      hasActiveGame = true;
+  // Player picker
+  playerOverlay.addEventListener('click', (e) => {
+    const btn = e.target.closest('.player-btn');
+    if (!btn) return;
+    savePlayer(btn.dataset.player);
+    playerOverlay.classList.add('hidden');
+    if (gameStarted) {
       hideSetupOverlay();
-    });
+    } else {
+      showSetupOverlay(false);
+    }
+    updateHud();
   });
 
-  roomCodeInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      roomJoinBtn.click();
-    }
-  });
+  switchPlayerBtn.addEventListener('click', showPlayerPicker);
 
   handicapGrid.addEventListener('click', (e) => {
     const btn = e.target.closest('.handicap-btn');
@@ -1082,11 +1079,11 @@
   });
 
   resumeBtn.addEventListener('click', () => {
-    if (hasActiveGame) hideSetupOverlay();
+    if (gameStarted) hideSetupOverlay();
   });
 
   undoBtn.addEventListener('click', undo);
-  newGameBtn.addEventListener('click', showSetupOverlay);
+  menuBtn.addEventListener('click', () => showSetupOverlay(true));
 
   openRecordsBtn.addEventListener('click', openRecordsModal);
   closeRecordsBtn.addEventListener('click', () => recordsOverlay.classList.add('hidden'));
@@ -1116,18 +1113,36 @@
       handicap: Number(resultHandicap.value) || 0,
       winner: selectedWinner,
       result_text: resultText.value.trim() || '불계',
-      moves_count: moves.length,
-      moves: moves.length > 0 ? moves : null,
-      mode,
+      moves_count: manualFromRecords ? 0 : moves.length,
+      moves: !manualFromRecords && moves.length > 0 ? moves : null,
+      mode: wsConnected ? 'remote' : 'local',
       memo: resultMemo.value.trim() || null,
     };
 
     await createGameLog(entry);
     saveResultOverlay.classList.add('hidden');
-    if (returnToRecordsAfterSave) {
+
+    if (manualFromRecords) {
       await openRecordsModal();
+      return;
+    }
+
+    // Automatically advance to the next game!
+    lastResultText = `${PLAYER_LABELS[entry.winner]} 승 · ${entry.result_text} 기록됨`;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({
+        type: 'game_finished',
+        lastResult: { winner: entry.winner, result_text: entry.result_text },
+      }));
     } else {
-      await openRecordsModal();
+      board = createEmptyBoard();
+      history = [];
+      moves = [];
+      lastMove = null;
+      gameStarted = false;
+      saveLocalState();
+      render();
+      showSetupOverlay(false);
     }
   });
 
@@ -1141,24 +1156,16 @@
   }
 
   // Boot
-  const params = new URLSearchParams(location.search);
-  const queryRoom = params.get('room');
-
   resize();
-  if (queryRoom) {
-    setMode('remote');
-    roomCodeInput.value = sanitizeRoomCode(queryRoom);
-    connectRemoteRoom(queryRoom, () => {
-      hasActiveGame = true;
-      hideSetupOverlay();
-    });
+  loadLocalState();
+  updateHud();
+  connectSharedRoom();
+
+  if (!currentPlayer) {
+    showPlayerPicker();
+  } else if (gameStarted) {
+    hideSetupOverlay();
   } else {
-    const restored = loadLocalState();
-    updateHud();
-    if (restored && (history.length > 0 || currentHandicap > 0)) {
-      hideSetupOverlay();
-    } else {
-      showSetupOverlay();
-    }
+    showSetupOverlay(false);
   }
 })();
