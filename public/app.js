@@ -62,6 +62,7 @@
   const activeMatchMeta = document.getElementById('activeMatchMeta');
   const handicapGrid = document.getElementById('handicapGrid');
   const whitePicker = document.getElementById('whitePicker');
+  const playModePicker = document.getElementById('playModePicker');
   const startGameBtn = document.getElementById('startGameBtn');
   const openSaveResultBtn = document.getElementById('openSaveResultBtn');
   const openRecordsBtn = document.getElementById('openRecordsBtn');
@@ -102,6 +103,7 @@
 
   // Room / game state
   let gameStatus = 'idle'; // 'idle' | 'playing' | 'finished'
+  let playMode = 'remote'; // 'remote' (strict own-stone-only) | 'local' (face-to-face)
   let board = createEmptyBoard();
   let turn = BLACK;
   let lastMove = null;
@@ -120,6 +122,7 @@
   // Setup draft state
   let draftHandicap = 4;
   let draftWhitePlayer = 'dad';
+  let draftPlayMode = 'remote';
 
   // WebSocket state
   let ws = null;
@@ -177,15 +180,30 @@
     return t === WHITE ? wp : getBlackPlayer(wp);
   }
 
+  function isRemoteMode() {
+    return playMode !== 'local';
+  }
+
   function isRemoteTwoPlayer() {
     return onlinePlayers.includes('dad') && onlinePlayers.includes('me');
   }
 
   function canLocalPlayerMove() {
     if (gameStatus !== 'playing') return false;
-    if (!isRemoteTwoPlayer()) return true;
+    if (!isRemoteMode()) return true;
     if (!currentPlayer) return false;
     return currentPlayer === getTurnPlayer();
+  }
+
+  function canLocalPlayerUndo() {
+    if (gameStatus !== 'playing') return false;
+    const hasHistory = ws && ws.readyState === WebSocket.OPEN ? remoteCanUndo : history.length > 0;
+    if (!hasHistory) return false;
+    if (!isRemoteMode()) return true;
+    if (!currentPlayer || moves.length === 0) return false;
+    const lastColor = moves[moves.length - 1].c;
+    const lastMover = getTurnPlayer(lastColor);
+    return currentPlayer === lastMover;
   }
 
   function createEmptyBoard() {
@@ -432,9 +450,12 @@
   }
 
   function undo() {
-    if (gameStatus !== 'playing') return;
+    if (!canLocalPlayerUndo()) {
+      triggerShake();
+      return;
+    }
     if (ws && ws.readyState === WebSocket.OPEN) {
-      if (remoteCanUndo) ws.send(JSON.stringify({ type: 'undo' }));
+      ws.send(JSON.stringify({ type: 'undo' }));
       return;
     }
     if (history.length === 0) return;
@@ -459,15 +480,17 @@
   function startNewGame() {
     const h = Number(draftHandicap) || 0;
     const wp = draftWhitePlayer === 'me' ? 'me' : 'dad';
+    const pm = draftPlayMode === 'local' ? 'local' : 'remote';
 
     if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ type: 'new_game', handicap: h, whitePlayer: wp }));
+      ws.send(JSON.stringify({ type: 'new_game', handicap: h, whitePlayer: wp, playMode: pm }));
       hideAllModals();
       return;
     }
 
     currentHandicap = h;
     whitePlayer = wp;
+    playMode = pm;
     board = createEmptyBoard();
     history = [];
     moves = [];
@@ -556,6 +579,7 @@
         wsPeers = Number(msg.peers) || 1;
         onlinePlayers = Array.isArray(msg.onlinePlayers) ? msg.onlinePlayers : [];
         gameStatus = s.status || 'idle';
+        playMode = s.playMode === 'local' ? 'local' : 'remote';
         board = Uint8Array.from(s.board);
         turn = s.turn === WHITE ? WHITE : BLACK;
         currentHandicap = Number(s.handicap) || 0;
@@ -614,8 +638,7 @@
     turnStone.classList.toggle('black', turn === BLACK);
     turnStone.classList.toggle('white', turn === WHITE);
 
-    const canUndo = gameStatus === 'playing' && (ws && ws.readyState === WebSocket.OPEN ? remoteCanUndo : history.length > 0);
-    undoBtn.disabled = !canUndo;
+    undoBtn.disabled = !canLocalPlayerUndo();
 
     connDot.classList.remove('connected', 'waiting');
     if (wsConnected) {
@@ -626,9 +649,11 @@
       .filter((p) => p !== currentPlayer)
       .map((p) => PLAYER_LABELS[p]);
     connDot.title = wsConnected
-      ? otherNames.length > 0
-        ? `${otherNames.join(', ')} 접속 중 (원격 대국)`
-        : '연결됨 (한 화면 대국 가능)'
+      ? playMode === 'local'
+        ? '마주보기 모드 (한 화면)'
+        : otherNames.length > 0
+          ? `원격 · ${otherNames.join(', ')} 접속 중`
+          : '원격 (내 돌만 착수 가능)'
       : '오프라인';
 
     updateClockDisplay();
@@ -654,6 +679,9 @@
     for (const btn of whitePicker.querySelectorAll('.seg-btn')) {
       btn.classList.toggle('active', btn.dataset.white === draftWhitePlayer);
     }
+    for (const btn of playModePicker.querySelectorAll('.seg-btn')) {
+      btn.classList.toggle('active', btn.dataset.mode === draftPlayMode);
+    }
   }
 
   function showSetupOverlay(fromMenu = false) {
@@ -663,7 +691,9 @@
     if (fromMenu && gameStatus === 'playing') {
       draftHandicap = currentHandicap;
       draftWhitePlayer = whitePlayer;
-      activeMatchMeta.textContent = `진행 중 · ${formatHandicap(currentHandicap)} · 백 ${PLAYER_LABELS[whitePlayer]}`;
+      draftPlayMode = playMode;
+      const modeLabel = playMode === 'local' ? '마주보기' : '원격';
+      activeMatchMeta.textContent = `진행 중 · ${modeLabel} · ${formatHandicap(currentHandicap)} · 백 ${PLAYER_LABELS[whitePlayer]}`;
       activeMatchMeta.classList.remove('hidden');
       openSaveResultBtn.classList.remove('hidden');
       resumeBtn.classList.remove('hidden');
@@ -712,6 +742,7 @@
     try {
       const payload = {
         gameStatus,
+        playMode,
         board: Array.from(board),
         turn,
         lastMove,
@@ -739,6 +770,7 @@
       const data = JSON.parse(raw);
       if (!data || !Array.isArray(data.board) || data.board.length !== SIZE * SIZE) return;
       gameStatus = data.gameStatus || 'idle';
+      playMode = data.playMode === 'local' ? 'local' : 'remote';
       board = Uint8Array.from(data.board);
       turn = data.turn === WHITE ? WHITE : BLACK;
       lastMove = data.lastMove && inBounds(data.lastMove.x, data.lastMove.y)
@@ -1231,6 +1263,13 @@
     syncDraftControls();
   });
 
+  playModePicker.addEventListener('click', (e) => {
+    const btn = e.target.closest('.seg-btn');
+    if (!btn) return;
+    draftPlayMode = btn.dataset.mode === 'local' ? 'local' : 'remote';
+    syncDraftControls();
+  });
+
   startGameBtn.addEventListener('click', startNewGame);
 
   resumeBtn.addEventListener('click', () => {
@@ -1289,7 +1328,7 @@
       me_seconds: manualFromRecords ? 0 : meSec,
       duration_sec: manualFromRecords ? 0 : dadSec + meSec,
       moves: !manualFromRecords && moves.length > 0 ? moves : null,
-      mode: isRemoteTwoPlayer() ? 'remote' : 'local',
+      mode: isRemoteMode() ? 'remote' : 'local',
       memo: resultMemo.value.trim() || null,
     };
 

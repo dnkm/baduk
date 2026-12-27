@@ -85,9 +85,10 @@ function getGroupAndLiberties(board, startX, startY) {
   return { stones, liberties };
 }
 
-function createRoomState({ handicap = 0, whitePlayer = 'dad', status = 'idle', lastResult = null } = {}) {
+function createRoomState({ handicap = 0, whitePlayer = 'dad', playMode = 'remote', status = 'idle', lastResult = null } = {}) {
   const h = HANDICAP_POINTS[handicap] ? Number(handicap) : 0;
   const wp = whitePlayer === 'me' ? 'me' : 'dad';
+  const pm = playMode === 'local' ? 'local' : 'remote';
   const board = new Array(SIZE * SIZE).fill(EMPTY);
   const points = HANDICAP_POINTS[h] || [];
   for (const [x, y] of points) {
@@ -96,6 +97,7 @@ function createRoomState({ handicap = 0, whitePlayer = 'dad', status = 'idle', l
   const now = Date.now();
   return {
     status, // 'idle' | 'playing' | 'finished'
+    playMode: pm, // 'remote' | 'local'
     board,
     turn: points.length >= 2 ? WHITE : BLACK,
     handicap: h,
@@ -134,6 +136,9 @@ export class GameRoom {
     if (saved && Array.isArray(saved.board) && saved.board.length === SIZE * SIZE) {
       if (!saved.status) {
         saved.status = saved.started ? 'playing' : 'idle';
+      }
+      if (saved.playMode !== 'local' && saved.playMode !== 'remote') {
+        saved.playMode = 'remote';
       }
       if (saved.whitePlayer !== 'dad' && saved.whitePlayer !== 'me') {
         saved.whitePlayer = 'dad';
@@ -190,6 +195,7 @@ export class GameRoom {
       onlinePlayers,
       state: {
         status: this.state.status,
+        playMode: this.state.playMode || 'remote',
         board: this.state.board,
         turn: this.state.turn,
         handicap: this.state.handicap,
@@ -289,9 +295,11 @@ export class GameRoom {
       const h = Number(msg.handicap);
       const handicap = HANDICAP_POINTS[h] ? h : 0;
       const whitePlayer = msg.whitePlayer === 'me' ? 'me' : 'dad';
+      const playMode = msg.playMode === 'local' ? 'local' : 'remote';
       this.state = createRoomState({
         handicap,
         whitePlayer,
+        playMode,
         status: 'playing',
         lastResult: null,
       });
@@ -317,6 +325,7 @@ export class GameRoom {
         result_text: String(msg.lastResult?.result_text || '불계').trim().slice(0, 40) || '불계',
         handicap: this.state.handicap,
         white_player: this.state.whitePlayer,
+        play_mode: this.state.playMode || 'remote',
         moves_count: this.state.moves.length,
         dad_seconds: Math.round(timeMs.dad / 1000),
         me_seconds: Math.round(timeMs.me / 1000),
@@ -328,6 +337,7 @@ export class GameRoom {
       this.state = createRoomState({
         handicap: this.state.handicap,
         whitePlayer: this.state.whitePlayer,
+        playMode: this.state.playMode || 'remote',
         status: 'finished',
         lastResult,
       });
@@ -340,6 +350,18 @@ export class GameRoom {
       if (this.state.status !== 'playing') return;
       if (this.state.history.length === 0) return;
 
+      const prev = this.state.history[this.state.history.length - 1];
+      if ((this.state.playMode || 'remote') !== 'local') {
+        const socketPlayer = this.getSocketPlayer(ws);
+        const prevMover = getTurnPlayer(prev.turn, this.state.whitePlayer);
+        if (!socketPlayer || socketPlayer !== prevMover) {
+          try {
+            ws.send(JSON.stringify({ type: 'rejected', reason: 'not_your_undo' }));
+          } catch {}
+          return;
+        }
+      }
+
       const now = Date.now();
       if (this.state.turnStartedAt) {
         const elapsed = Math.max(0, now - this.state.turnStartedAt);
@@ -347,7 +369,7 @@ export class GameRoom {
         this.state.timeMs[tp] = (this.state.timeMs[tp] || 0) + elapsed;
       }
 
-      const prev = this.state.history.pop();
+      this.state.history.pop();
       this.state.board = prev.board;
       this.state.turn = prev.turn;
       this.state.lastMove = prev.lastMove;
@@ -366,16 +388,16 @@ export class GameRoom {
       if (!inBounds(x, y)) return;
       if (this.state.board[idx(x, y)] !== EMPTY) return;
 
-      // Enforce "own stone only" when both players are connected remotely
-      const online = this.getOnlinePlayers();
-      const isRemoteTwoPlayer = online.includes('dad') && online.includes('me');
-      const socketPlayer = this.getSocketPlayer(ws);
+      // Strict "own stone only" rule in remote mode (even when playing asynchronously one by one)
       const turnPlayer = getTurnPlayer(this.state.turn, this.state.whitePlayer);
-      if (isRemoteTwoPlayer && socketPlayer && socketPlayer !== turnPlayer) {
-        try {
-          ws.send(JSON.stringify({ type: 'rejected', reason: 'not_your_turn' }));
-        } catch {}
-        return;
+      if ((this.state.playMode || 'remote') !== 'local') {
+        const socketPlayer = this.getSocketPlayer(ws);
+        if (!socketPlayer || socketPlayer !== turnPlayer) {
+          try {
+            ws.send(JSON.stringify({ type: 'rejected', reason: 'not_your_turn' }));
+          } catch {}
+          return;
+        }
       }
 
       const nextBoard = this.state.board.slice();
