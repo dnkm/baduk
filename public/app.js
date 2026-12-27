@@ -26,6 +26,8 @@
     [3, 15], [9, 15], [15, 15],
   ];
 
+  const GTP_COLS = 'ABCDEFGHJKLMNOPQRST'; // standard Go coordinates (no I)
+
   const HANDICAP_POINTS = {
     0: [],
     2: [[15, 3], [3, 15]],
@@ -1213,7 +1215,7 @@
     canvas.width = Math.round(boardCssSize * dpr);
     canvas.height = Math.round(boardCssSize * dpr);
 
-    padding = boardCssSize * 0.044;
+    padding = boardCssSize * 0.056;
     cellSize = (boardCssSize - padding * 2) / (SIZE - 1);
     stoneRadius = cellSize * 0.47;
 
@@ -1318,6 +1320,25 @@
       ctx.lineTo(pos, lineEnd);
       ctx.stroke();
     }
+
+    // Coordinates (A-T excluding I, 1-19) on all four sides
+    ctx.save();
+    ctx.fillStyle = 'rgba(54, 34, 16, 0.72)';
+    const coordFontSize = Math.max(9, Math.min(13, cellSize * 0.28));
+    ctx.font = `600 ${coordFontSize}px -apple-system, BlinkMacSystemFont, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const edgeOffset = Math.max(coordFontSize * 0.72, (padding - stoneRadius) * 0.56);
+    for (let i = 0; i < SIZE; i++) {
+      const pos = padding + i * cellSize;
+      const col = GTP_COLS[i];
+      const row = String(SIZE - i);
+      ctx.fillText(col, pos, edgeOffset);
+      ctx.fillText(col, pos, boardCssSize - edgeOffset);
+      ctx.fillText(row, edgeOffset, pos);
+      ctx.fillText(row, boardCssSize - edgeOffset, pos);
+    }
+    ctx.restore();
 
     const starR = Math.max(2.6, cellSize * 0.095);
     ctx.fillStyle = 'rgba(28, 17, 8, 0.9)';
