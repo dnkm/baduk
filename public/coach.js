@@ -286,6 +286,7 @@
     }
 
     if (!analysis) {
+      scoreLeadLabel.textContent = '대기 중';
       engineStatus.textContent = 'Colab KataGo 분석 대기 중';
       movesList.innerHTML = '<li class="moves-empty">Colab 노트북을 실행하면 현재 수순의 추천수가 바로 표시됩니다.</li>';
       return;
