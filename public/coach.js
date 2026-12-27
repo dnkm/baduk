@@ -19,8 +19,6 @@
   const canvas = document.getElementById('coachCanvas');
   const ctx = canvas.getContext('2d');
   const matchInfo = document.getElementById('matchInfo');
-  const coachToggleBtn = document.getElementById('coachToggleBtn');
-  const coachToggleLabel = document.getElementById('coachToggleLabel');
   const blackWinLabel = document.getElementById('blackWinLabel');
   const whiteWinLabel = document.getElementById('whiteWinLabel');
   const scoreLeadLabel = document.getElementById('scoreLeadLabel');
@@ -210,7 +208,7 @@
     }
 
     // KataGo Recommendations overlay
-    if (coachEnabled && isAnalysisFresh() && Array.isArray(analysis.topMoves)) {
+    if (isAnalysisFresh() && Array.isArray(analysis.topMoves)) {
       if (selectedMoveIdx !== null && analysis.topMoves[selectedMoveIdx]) {
         // Draw PV sequence (expected joseki/continuation)
         const moveObj = analysis.topMoves[selectedMoveIdx];
@@ -268,26 +266,11 @@
         ? '대국 종료'
         : '대국 대기 중';
     matchInfo.textContent = statusText;
-
-    coachToggleBtn.classList.toggle('on', coachEnabled);
-    coachToggleBtn.setAttribute('aria-pressed', String(coachEnabled));
-    coachToggleLabel.textContent = coachEnabled ? 'ON' : 'OFF';
-
     clearPvBtn.classList.toggle('hidden', selectedMoveIdx === null);
-
-    if (!coachEnabled) {
-      engineStatus.textContent = '코치 분석 꺼짐 (Colab 일시 정지)';
-      blackWinLabel.textContent = '흑 —%';
-      whiteWinLabel.textContent = '백 —%';
-      scoreLeadLabel.textContent = 'OFF';
-      winrateBlackBar.style.width = '50%';
-      movesList.innerHTML = '<li class="moves-empty">상단 ON 스위치를 누르면 추천수가 표시됩니다.</li>';
-      return;
-    }
 
     if (!analysis) {
       scoreLeadLabel.textContent = '대기 중';
-      engineStatus.textContent = 'Colab KataGo 분석 대기 중';
+      engineStatus.textContent = 'Colab KataGo 대기 중 (꺼져 있으면 응답 없음)';
       movesList.innerHTML = '<li class="moves-empty">Colab 노트북을 실행하면 현재 수순의 추천수가 바로 표시됩니다.</li>';
       return;
     }
@@ -391,20 +374,6 @@
       reconnectTimer = setTimeout(connect, 3000);
     });
   }
-
-  coachToggleBtn.addEventListener('click', async () => {
-    const next = !coachEnabled;
-    coachEnabled = next;
-    renderPanel();
-    render();
-    try {
-      await fetch('/api/coach/toggle', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ enabled: next }),
-      });
-    } catch {}
-  });
 
   clearPvBtn.addEventListener('click', () => {
     selectedMoveIdx = null;
