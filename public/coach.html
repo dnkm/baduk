@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta
+    name="viewport"
+    content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+  />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#261d16" />
+  <title>바둑 코치 (KataGo)</title>
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
+  <link rel="stylesheet" href="coach.css" />
+</head>
+<body>
+  <main class="coach-app">
+    <section class="board-pane">
+      <div class="board-frame" id="boardFrame">
+        <canvas id="coachCanvas" aria-label="AI 추천수 바둑판"></canvas>
+      </div>
+    </section>
+
+    <aside class="side-pane">
+      <header class="side-header">
+        <div>
+          <h1 class="coach-title">AI 코치</h1>
+          <p class="coach-sub" id="matchInfo">연결 중…</p>
+        </div>
+        <button type="button" class="toggle-btn" id="coachToggleBtn" aria-pressed="true">
+          <span class="toggle-dot"></span>
+          <span id="coachToggleLabel">ON</span>
+        </button>
+      </header>
+
+      <section class="eval-card">
+        <div class="eval-top">
+          <span class="eval-side black" id="blackWinLabel">흑 —%</span>
+          <strong class="score-lead" id="scoreLeadLabel">대기 중</strong>
+          <span class="eval-side white" id="whiteWinLabel">백 —%</span>
+        </div>
+        <div class="winrate-bar">
+          <div class="winrate-black" id="winrateBlackBar" style="width: 50%"></div>
+        </div>
+        <p class="engine-status" id="engineStatus">Colab KataGo 분석 대기 중</p>
+      </section>
+
+      <section class="moves-card">
+        <div class="moves-header">
+          <h2>추천수 (정석/핵심)</h2>
+          <button type="button" class="clear-pv-btn hidden" id="clearPvBtn">수순 닫기</button>
+        </div>
+        <ul class="moves-list" id="movesList">
+          <li class="moves-empty">Colab 노트북을 실행하면 현재 수순의 추천수가 바로 표시됩니다.</li>
+        </ul>
+      </section>
+
+      <footer class="side-footer">
+        <a href="/" class="footer-link">대국판으로</a>
+        <a href="/api/sgf" class="footer-link" download="baduk.sgf">SGF 받기</a>
+      </footer>
+    </aside>
+  </main>
+
+  <script src="coach.js"></script>
+</body>
+</html>

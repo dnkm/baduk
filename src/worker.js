@@ -123,6 +123,32 @@ function json(data, status = 200) {
   });
 }
 
+function toSgfCoord(x, y) {
+  const letters = 'abcdefghijklmnopqrs';
+  return letters[x] + letters[y];
+}
+
+function buildSgf(state) {
+  const h = Number(state.handicap) || 0;
+  const wp = state.whitePlayer === 'me' ? '김철호' : '김연성';
+  const bp = state.whitePlayer === 'me' ? '김연성' : '김철호';
+  const komi = h >= 2 ? '0.5' : '6.5';
+  const parts = [
+    `(;GM[1]FF[4]CA[UTF-8]SZ[19]KM[${komi}]`,
+    `PW[${wp}]PB[${bp}]`,
+  ];
+  if (h >= 2 && HANDICAP_POINTS[h]) {
+    parts.push(`HA[${h}]`);
+    parts.push('AB' + HANDICAP_POINTS[h].map(([x, y]) => `[${toSgfCoord(x, y)}]`).join(''));
+  }
+  for (const m of state.moves || []) {
+    const color = m.c === WHITE ? 'W' : 'B';
+    parts.push(`;${color}[${toSgfCoord(m.x, m.y)}]`);
+  }
+  parts.push(')');
+  return parts.join('');
+}
+
 export class GameRoom {
   constructor(ctx, env) {
     this.ctx = ctx;
@@ -146,9 +172,15 @@ export class GameRoom {
       if (!saved.timeMs || typeof saved.timeMs !== 'object') {
         saved.timeMs = { dad: 0, me: 0 };
       }
+      if (typeof saved.coachEnabled !== 'boolean') {
+        saved.coachEnabled = true;
+      }
+      saved.coachAnalysis = (await this.ctx.storage.get('coachAnalysis')) || null;
       this.state = saved;
     } else {
       this.state = createRoomState({ status: 'idle' });
+      this.state.coachEnabled = true;
+      this.state.coachAnalysis = null;
     }
     return this.state;
   }
@@ -193,6 +225,8 @@ export class GameRoom {
       serverNow: Date.now(),
       peers: sockets.length,
       onlinePlayers,
+      coachEnabled: this.state.coachEnabled !== false,
+      coachAnalysis: this.state.coachAnalysis || null,
       state: {
         status: this.state.status,
         playMode: this.state.playMode || 'remote',
@@ -227,9 +261,103 @@ export class GameRoom {
 
   async fetch(request) {
     await this.ensureState();
+    const url = new URL(request.url);
+    const { pathname } = url;
 
     const upgradeHeader = request.headers.get('Upgrade');
     if (!upgradeHeader || upgradeHeader.toLowerCase() !== 'websocket') {
+      if (pathname === '/api/state' && request.method === 'GET') {
+        const h = Number(this.state.handicap) || 0;
+        return json({
+          status: this.state.status,
+          playMode: this.state.playMode || 'remote',
+          handicap: h,
+          handicapStones: HANDICAP_POINTS[h] || [],
+          whitePlayer: this.state.whitePlayer,
+          blackPlayer: getBlackPlayer(this.state.whitePlayer),
+          turn: this.state.turn,
+          turnPlayer: getTurnPlayer(this.state.turn, this.state.whitePlayer),
+          movesCount: this.state.moves.length,
+          moves: this.state.moves,
+          lastMove: this.state.lastMove,
+          coachEnabled: this.state.coachEnabled !== false,
+          updatedAt: this.state.updatedAt,
+        });
+      }
+
+      if (pathname === '/api/coach' && request.method === 'GET') {
+        return json({
+          enabled: this.state.coachEnabled !== false,
+          analysis: this.state.coachAnalysis || null,
+          movesCount: this.state.moves.length,
+          status: this.state.status,
+          handicap: this.state.handicap,
+          turn: this.state.turn,
+          updatedAt: this.state.updatedAt,
+        });
+      }
+
+      if (pathname === '/api/coach' && request.method === 'POST') {
+        let body;
+        try {
+          body = await request.json();
+        } catch {
+          return json({ error: 'Invalid JSON' }, 400);
+        }
+
+        const topMoves = Array.isArray(body.topMoves)
+          ? body.topMoves.slice(0, 5).map((m, i) => ({
+              order: Number(m.order) || i + 1,
+              move: String(m.move || ''),
+              x: Number.isInteger(m.x) ? m.x : null,
+              y: Number.isInteger(m.y) ? m.y : null,
+              winrateBlack: typeof m.winrateBlack === 'number' ? m.winrateBlack : null,
+              scoreLeadBlack: typeof m.scoreLeadBlack === 'number' ? m.scoreLeadBlack : null,
+              visits: Number(m.visits) || 0,
+              pv: Array.isArray(m.pv) ? m.pv.slice(0, 12) : [],
+            }))
+          : [];
+
+        this.state.coachAnalysis = {
+          updatedAt: Date.now(),
+          movesCount: Number.isInteger(body.movesCount) ? body.movesCount : this.state.moves.length,
+          handicap: Number.isInteger(body.handicap) ? body.handicap : this.state.handicap,
+          turn: body.turn === WHITE || body.turn === BLACK ? body.turn : this.state.turn,
+          winrateBlack: typeof body.winrateBlack === 'number' ? body.winrateBlack : null,
+          scoreLeadBlack: typeof body.scoreLeadBlack === 'number' ? body.scoreLeadBlack : null,
+          visits: Number(body.visits) || 0,
+          model: String(body.model || 'KataGo').slice(0, 64),
+          topMoves,
+        };
+
+        await this.ctx.storage.put('coachAnalysis', this.state.coachAnalysis);
+        this.broadcast('coach');
+        return json({ ok: true, analysis: this.state.coachAnalysis });
+      }
+
+      if (pathname === '/api/coach/toggle' && request.method === 'POST') {
+        let body = {};
+        try {
+          body = await request.json();
+        } catch {}
+        this.state.coachEnabled = Boolean(body.enabled);
+        await this.saveState();
+        this.broadcast('coach_toggle');
+        return json({ ok: true, enabled: this.state.coachEnabled });
+      }
+
+      if (pathname === '/api/sgf' && request.method === 'GET') {
+        const sgf = buildSgf(this.state);
+        return new Response(sgf, {
+          status: 200,
+          headers: {
+            'content-type': 'application/x-go-sgf; charset=utf-8',
+            'content-disposition': 'attachment; filename="baduk.sgf"',
+            'cache-control': 'no-store',
+          },
+        });
+      }
+
       return json({
         ok: true,
         status: this.state.status,
@@ -237,6 +365,7 @@ export class GameRoom {
         handicap: this.state.handicap,
         whitePlayer: this.state.whitePlayer,
         movesCount: this.state.moves.length,
+        coachEnabled: this.state.coachEnabled !== false,
       });
     }
 
@@ -484,10 +613,22 @@ export default {
       return json({ ok: true, hasDb: Boolean(env.DB), hasRoom: Boolean(env.GAME_ROOM) });
     }
 
-    if (pathname === '/api/room' || pathname.startsWith('/api/room/')) {
+    if (
+      pathname === '/api/room' ||
+      pathname.startsWith('/api/room/') ||
+      pathname === '/api/state' ||
+      pathname === '/api/coach' ||
+      pathname === '/api/coach/toggle' ||
+      pathname === '/api/sgf'
+    ) {
       const id = env.GAME_ROOM.idFromName(SINGLE_ROOM_ID);
       const stub = env.GAME_ROOM.get(id);
       return stub.fetch(request);
+    }
+
+    if (pathname === '/coach' || pathname === '/coach/') {
+      const coachUrl = new URL('/coach.html', request.url);
+      return env.ASSETS.fetch(new Request(coachUrl, request));
     }
 
     if (pathname === '/api/games' && request.method === 'GET') {
