@@ -64,10 +64,23 @@
   const whitePicker = document.getElementById('whitePicker');
   const playModePicker = document.getElementById('playModePicker');
   const startGameBtn = document.getElementById('startGameBtn');
+  const startCountingBtn = document.getElementById('startCountingBtn');
   const openSaveResultBtn = document.getElementById('openSaveResultBtn');
   const openRecordsBtn = document.getElementById('openRecordsBtn');
   const resumeBtn = document.getElementById('resumeBtn');
   const switchPlayerBtn = document.getElementById('switchPlayerBtn');
+
+  const countingBar = document.getElementById('countingBar');
+  const countBlackLabel = document.getElementById('countBlackLabel');
+  const countBlackTotal = document.getElementById('countBlackTotal');
+  const countBlackDetail = document.getElementById('countBlackDetail');
+  const countWhiteLabel = document.getElementById('countWhiteLabel');
+  const countWhiteTotal = document.getElementById('countWhiteTotal');
+  const countWhiteDetail = document.getElementById('countWhiteDetail');
+  const countVerdict = document.getElementById('countVerdict');
+  const cancelCountingBtn = document.getElementById('cancelCountingBtn');
+  const applyCountingBtn = document.getElementById('applyCountingBtn');
+  const hud = document.getElementById('hud');
 
   const finishedOverlay = document.getElementById('finishedOverlay');
   const finishedTitle = document.getElementById('finishedTitle');
@@ -113,6 +126,12 @@
   let whitePlayer = 'dad'; // 'dad' = 김연성(아빠), 'me' = 김철호(나)
   let remoteCanUndo = false;
   let lastResult = null;
+
+  // Counting mode state
+  let isCounting = false;
+  let deadStones = new Set(); // indices (y * SIZE + x)
+  let baseCaptures = { byBlack: 0, byWhite: 0 };
+  let lastCountingSummary = null;
 
   // Time tracking (no time limit, pure tracking)
   let timeMs = { dad: 0, me: 0 };
@@ -695,11 +714,13 @@
       const modeLabel = playMode === 'local' ? '마주보기' : '원격';
       activeMatchMeta.textContent = `진행 중 · ${modeLabel} · ${formatHandicap(currentHandicap)} · 백 ${PLAYER_LABELS[whitePlayer]}`;
       activeMatchMeta.classList.remove('hidden');
+      startCountingBtn.classList.remove('hidden');
       openSaveResultBtn.classList.remove('hidden');
       resumeBtn.classList.remove('hidden');
       startGameBtn.textContent = '새 게임 시작';
     } else {
       activeMatchMeta.classList.add('hidden');
+      startCountingBtn.classList.add('hidden');
       openSaveResultBtn.classList.add('hidden');
       resumeBtn.classList.add('hidden');
       startGameBtn.textContent = '게임 시작';
@@ -928,14 +949,183 @@
     }
   }
 
-  function openSaveResultModal(fromRecords = false) {
+  // Territory counting (Korean rules: territory + prisoners + dead stones on board + komi)
+  function computeCapturesFromMoves() {
+    const sim = createEmptyBoard();
+    const hPoints = HANDICAP_POINTS[currentHandicap] || [];
+    for (const [x, y] of hPoints) sim[idx(x, y)] = BLACK;
+
+    let byBlack = 0;
+    let byWhite = 0;
+
+    for (const m of moves) {
+      if (!inBounds(m.x, m.y)) continue;
+      const color = m.c === WHITE ? WHITE : BLACK;
+      const opp = color === BLACK ? WHITE : BLACK;
+      sim[idx(m.x, m.y)] = color;
+
+      for (const [dx, dy] of DIRS) {
+        const nx = m.x + dx;
+        const ny = m.y + dy;
+        if (!inBounds(nx, ny) || sim[idx(nx, ny)] !== opp) continue;
+        const grp = getGroupAndLiberties(sim, nx, ny);
+        if (grp.liberties === 0) {
+          for (const [sx, sy] of grp.stones) {
+            sim[idx(sx, sy)] = EMPTY;
+            if (color === BLACK) byBlack++;
+            else byWhite++;
+          }
+        }
+      }
+    }
+
+    return { byBlack, byWhite };
+  }
+
+  function computeTerritoryAndScore() {
+    const clean = new Uint8Array(board);
+    let deadWhiteOnBoard = 0;
+    let deadBlackOnBoard = 0;
+
+    for (const i of deadStones) {
+      if (clean[i] === WHITE) {
+        deadWhiteOnBoard++;
+        clean[i] = EMPTY;
+      } else if (clean[i] === BLACK) {
+        deadBlackOnBoard++;
+        clean[i] = EMPTY;
+      }
+    }
+
+    const territory = new Uint8Array(SIZE * SIZE); // 0=none/dame, 1=black, 2=white
+    const visited = new Uint8Array(SIZE * SIZE);
+    let blackTerritory = 0;
+    let whiteTerritory = 0;
+
+    for (let y = 0; y < SIZE; y++) {
+      for (let x = 0; x < SIZE; x++) {
+        const start = idx(x, y);
+        if (clean[start] !== EMPTY || visited[start]) continue;
+
+        const stack = [[x, y]];
+        const region = [];
+        let touchesBlack = false;
+        let touchesWhite = false;
+        visited[start] = 1;
+
+        while (stack.length > 0) {
+          const [cx, cy] = stack.pop();
+          region.push(idx(cx, cy));
+          for (const [dx, dy] of DIRS) {
+            const nx = cx + dx;
+            const ny = cy + dy;
+            if (!inBounds(nx, ny)) continue;
+            const ni = idx(nx, ny);
+            const v = clean[ni];
+            if (v === EMPTY) {
+              if (!visited[ni]) {
+                visited[ni] = 1;
+                stack.push([nx, ny]);
+              }
+            } else if (v === BLACK) {
+              touchesBlack = true;
+            } else if (v === WHITE) {
+              touchesWhite = true;
+            }
+          }
+        }
+
+        if (touchesBlack && !touchesWhite) {
+          blackTerritory += region.length;
+          for (const ri of region) territory[ri] = BLACK;
+        } else if (touchesWhite && !touchesBlack) {
+          whiteTerritory += region.length;
+          for (const ri of region) territory[ri] = WHITE;
+        }
+      }
+    }
+
+    const komi = currentHandicap >= 2 ? 0.5 : 6.5;
+    const blackTotal = blackTerritory + baseCaptures.byBlack + deadWhiteOnBoard;
+    const whiteTotal = whiteTerritory + baseCaptures.byWhite + deadBlackOnBoard + komi;
+    const diff = whiteTotal - blackTotal;
+    const winner = diff > 0 ? whitePlayer : getBlackPlayer();
+    const diffText = `${Math.abs(diff).toFixed(1).replace(/\.0$/, '')}집`;
+
+    return {
+      territory,
+      blackTerritory,
+      whiteTerritory,
+      deadWhiteOnBoard,
+      deadBlackOnBoard,
+      byBlack: baseCaptures.byBlack,
+      byWhite: baseCaptures.byWhite,
+      komi,
+      blackTotal,
+      whiteTotal,
+      winner,
+      diffText,
+    };
+  }
+
+  function updateCountingUI() {
+    if (!isCounting) return;
+    const res = computeTerritoryAndScore();
+    lastCountingSummary = res;
+
+    const bPlayer = getBlackPlayer();
+    countBlackLabel.textContent = `흑 (${PLAYER_SHORT[bPlayer]})`;
+    countWhiteLabel.textContent = `백 (${PLAYER_SHORT[whitePlayer]})`;
+    countBlackTotal.textContent = String(res.blackTotal);
+    countWhiteTotal.textContent = String(res.whiteTotal);
+    countBlackDetail.textContent = `집 ${res.blackTerritory} + 포로 ${res.byBlack + res.deadWhiteOnBoard}`;
+    countWhiteDetail.textContent = `집 ${res.whiteTerritory} + 포로 ${res.byWhite + res.deadBlackOnBoard} + 덤 ${res.komi}`;
+    countVerdict.textContent = `${PLAYER_LABELS[res.winner]} ${res.diffText} 승`;
+    render();
+  }
+
+  function enterCountingMode() {
+    isCounting = true;
+    deadStones = new Set();
+    baseCaptures = computeCapturesFromMoves();
+    userOpenedMenu = false;
+    hideAllModals();
+    hud.classList.add('hidden');
+    countingBar.classList.remove('hidden');
+    updateCountingUI();
+  }
+
+  function exitCountingMode() {
+    isCounting = false;
+    deadStones = new Set();
+    lastCountingSummary = null;
+    countingBar.classList.add('hidden');
+    hud.classList.remove('hidden');
+    render();
+  }
+
+  function toggleDeadGroup(x, y) {
+    if (!inBounds(x, y)) return;
+    const start = idx(x, y);
+    if (board[start] === EMPTY) return;
+    const grp = getGroupAndLiberties(board, x, y);
+    const shouldMarkDead = !deadStones.has(start);
+    for (const [sx, sy] of grp.stones) {
+      const si = idx(sx, sy);
+      if (shouldMarkDead) deadStones.add(si);
+      else deadStones.delete(si);
+    }
+    updateCountingUI();
+  }
+
+  function openSaveResultModal(fromRecords = false, prefill = null) {
     manualFromRecords = fromRecords;
     resultHandicap.value = String(currentHandicap || 0);
-    resultText.value = '불계';
+    resultText.value = prefill?.resultText || '불계';
     resultMemo.value = '';
     saveResultSubmit.textContent = fromRecords ? '저장' : '저장하고 대국 종료';
 
-    selectedWinner = currentPlayer === 'me' ? 'me' : 'dad';
+    selectedWinner = prefill?.winner || (currentPlayer === 'me' ? 'me' : 'dad');
     for (const el of winnerToggle.querySelectorAll('.seg-btn')) {
       el.classList.toggle('active', el.dataset.winner === selectedWinner);
     }
@@ -1140,14 +1330,54 @@
 
     for (let y = 0; y < SIZE; y++) {
       for (let x = 0; x < SIZE; x++) {
-        const val = board[idx(x, y)];
+        const i = idx(x, y);
+        const val = board[i];
         if (val === EMPTY) continue;
         const { px, py } = gridToPixel(x, y);
-        drawStone(px, py, val, 1);
+        const alpha = isCounting && deadStones.has(i) ? 0.35 : 1;
+        drawStone(px, py, val, alpha);
       }
     }
 
-    if (lastMove) {
+    // Counting mode: dim dead stones with red X and mark black/white territory squares
+    if (isCounting && lastCountingSummary) {
+      const sq = Math.max(5, cellSize * 0.34);
+      const { territory } = lastCountingSummary;
+      for (let y = 0; y < SIZE; y++) {
+        for (let x = 0; x < SIZE; x++) {
+          const i = idx(x, y);
+          const { px, py } = gridToPixel(x, y);
+
+          if (deadStones.has(i) && board[i] !== EMPTY) {
+            ctx.save();
+            ctx.strokeStyle = '#e04f3e';
+            ctx.lineWidth = Math.max(2, cellSize * 0.09);
+            ctx.lineCap = 'round';
+            const r = stoneRadius * 0.45;
+            ctx.beginPath();
+            ctx.moveTo(px - r, py - r);
+            ctx.lineTo(px + r, py + r);
+            ctx.moveTo(px + r, py - r);
+            ctx.lineTo(px - r, py + r);
+            ctx.stroke();
+            ctx.restore();
+          } else if (territory[i] === BLACK) {
+            ctx.save();
+            ctx.fillStyle = '#141517';
+            ctx.fillRect(px - sq / 2, py - sq / 2, sq, sq);
+            ctx.restore();
+          } else if (territory[i] === WHITE) {
+            ctx.save();
+            ctx.fillStyle = '#fbfaf6';
+            ctx.strokeStyle = 'rgba(30, 20, 10, 0.55)';
+            ctx.lineWidth = 1;
+            ctx.fillRect(px - sq / 2, py - sq / 2, sq, sq);
+            ctx.strokeRect(px - sq / 2, py - sq / 2, sq, sq);
+            ctx.restore();
+          }
+        }
+      }
+    } else if (lastMove) {
       const val = board[idx(lastMove.x, lastMove.y)];
       if (val !== EMPTY) {
         const { px, py } = gridToPixel(lastMove.x, lastMove.y);
@@ -1186,6 +1416,12 @@
     if (!recordsOverlay.classList.contains('hidden')) return;
     if (!saveResultOverlay.classList.contains('hidden')) return;
     if (activePointerId !== null) return;
+
+    if (isCounting) {
+      const pos = pixelToGrid(e.clientX, e.clientY);
+      if (pos) toggleDeadGroup(pos.x, pos.y);
+      return;
+    }
 
     if (!canLocalPlayerMove()) {
       triggerShake();
@@ -1293,6 +1529,21 @@
   openRecordsBtn.addEventListener('click', openRecordsModal);
   closeRecordsBtn.addEventListener('click', () => recordsOverlay.classList.add('hidden'));
   addRecordBtn.addEventListener('click', () => openSaveResultModal(true));
+
+  startCountingBtn.addEventListener('click', enterCountingMode);
+  cancelCountingBtn.addEventListener('click', exitCountingMode);
+  applyCountingBtn.addEventListener('click', () => {
+    const summary = lastCountingSummary;
+    exitCountingMode();
+    if (summary) {
+      openSaveResultModal(false, {
+        winner: summary.winner,
+        resultText: summary.diffText,
+      });
+    } else {
+      openSaveResultModal(false);
+    }
+  });
 
   openSaveResultBtn.addEventListener('click', () => openSaveResultModal(false));
   closeSaveResultBtn.addEventListener('click', () => saveResultOverlay.classList.add('hidden'));

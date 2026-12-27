@@ -416,6 +416,23 @@ body {
   transform: scale(0.98);
 }
 
+.count-game-btn {
+  width: 100%;
+  appearance: none;
+  border: 1px solid rgba(92, 62, 31, 0.28);
+  border-radius: 14px;
+  background: #fff9ee;
+  color: #2e2014;
+  font-size: 0.98rem;
+  font-weight: 700;
+  padding: 12px 16px;
+  cursor: pointer;
+}
+
+.count-game-btn:active {
+  background: #f2e1c0;
+}
+
 .finish-game-btn {
   width: 100%;
   appearance: none;
@@ -427,6 +444,134 @@ body {
   font-weight: 600;
   padding: 12px 16px;
   cursor: pointer;
+}
+
+/* Floating territory counting bar */
+.counting-bar {
+  position: fixed;
+  z-index: 20;
+  background: rgba(28, 21, 15, 0.92);
+  border: 1px solid rgba(255, 240, 210, 0.22);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: var(--text-light);
+  border-radius: 20px;
+  padding: 14px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+@media (orientation: landscape) {
+  .counting-bar {
+    right: max(12px, calc(var(--safe-right) + 8px));
+    top: 50%;
+    transform: translateY(-50%);
+    width: 224px;
+  }
+}
+
+@media (orientation: portrait) {
+  .counting-bar {
+    left: 50%;
+    bottom: max(12px, calc(var(--safe-bottom) + 8px));
+    transform: translateX(-50%);
+    width: min(94vw, 440px);
+  }
+}
+
+.counting-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.counting-title {
+  font-size: 0.96rem;
+  font-weight: 700;
+}
+
+.counting-tip {
+  font-size: 0.74rem;
+  color: rgba(246, 236, 217, 0.68);
+}
+
+.counting-scores {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.score-box {
+  border-radius: 12px;
+  padding: 9px 8px;
+  text-align: center;
+  border: 1px solid rgba(255, 240, 210, 0.14);
+}
+
+.score-box.black {
+  background: rgba(16, 17, 19, 0.7);
+}
+
+.score-box.white {
+  background: rgba(245, 240, 230, 0.14);
+}
+
+.score-label {
+  display: block;
+  font-size: 0.72rem;
+  color: rgba(246, 236, 217, 0.75);
+}
+
+.score-num {
+  display: block;
+  font-size: 1.35rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  margin: 2px 0;
+}
+
+.score-detail {
+  display: block;
+  font-size: 0.66rem;
+  color: rgba(246, 236, 217, 0.62);
+  line-height: 1.25;
+}
+
+.counting-verdict {
+  text-align: center;
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: #f6c66d;
+  padding: 4px 0;
+}
+
+.counting-actions {
+  display: grid;
+  grid-template-columns: 1fr 1.4fr;
+  gap: 8px;
+}
+
+.count-btn {
+  appearance: none;
+  border: none;
+  border-radius: 11px;
+  padding: 10px 8px;
+  font-size: 0.9rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.count-btn.secondary {
+  background: rgba(255, 244, 224, 0.14);
+  color: var(--text-light);
+}
+
+.count-btn.primary {
+  background: var(--accent);
+  color: #fffaf0;
 }
 
 .setup-footer {

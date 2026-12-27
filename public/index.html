@@ -122,6 +122,10 @@
 
         <button type="button" class="start-game-btn" id="startGameBtn">게임 시작</button>
 
+        <button type="button" class="count-game-btn hidden" id="startCountingBtn">
+          계가하기 (집 계산)
+        </button>
+
         <button type="button" class="finish-game-btn hidden" id="openSaveResultBtn">
           대국 종료 · 결과 기록
         </button>
@@ -133,6 +137,31 @@
         </div>
       </div>
     </div>
+
+    <!-- Floating territory & dead-stone counting bar -->
+    <aside class="counting-bar hidden" id="countingBar" aria-label="계가 패널">
+      <div class="counting-head">
+        <strong class="counting-title">계가 모드</strong>
+        <span class="counting-tip">죽은 돌을 눌러 표시</span>
+      </div>
+      <div class="counting-scores">
+        <div class="score-box black">
+          <span class="score-label" id="countBlackLabel">흑</span>
+          <strong class="score-num" id="countBlackTotal">0</strong>
+          <small class="score-detail" id="countBlackDetail">집 0 + 포로 0</small>
+        </div>
+        <div class="score-box white">
+          <span class="score-label" id="countWhiteLabel">백</span>
+          <strong class="score-num" id="countWhiteTotal">0</strong>
+          <small class="score-detail" id="countWhiteDetail">집 0 + 포로 0 + 덤 0.5</small>
+        </div>
+      </div>
+      <div class="counting-verdict" id="countVerdict">—</div>
+      <div class="counting-actions">
+        <button type="button" class="count-btn secondary" id="cancelCountingBtn">취소</button>
+        <button type="button" class="count-btn primary" id="applyCountingBtn">결과 기록</button>
+      </div>
+    </aside>
 
     <!-- Finished game result screen (stays until someone starts a new game) -->
     <div class="overlay hidden" id="finishedOverlay" role="dialog" aria-modal="true" aria-labelledby="finishedTitle">
