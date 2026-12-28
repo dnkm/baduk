@@ -6,26 +6,28 @@
   const BLACK = 1;
   const WHITE = 2;
 
-  const PLAYER_LABELS = { dad: '김연성', me: '김철호' };
   const STAR_POINTS = [
     [3, 3], [9, 3], [15, 3],
     [3, 9], [9, 9], [15, 9],
     [3, 15], [9, 15], [15, 15],
   ];
+  const GTP_COLS = 'ABCDEFGHJKLMNOPQRST'; // standard Go coordinates (no I)
   const RANK_COLORS = ['#5cd17e', '#6cb4ff', '#e8b04b', '#c5b49f', '#c5b49f'];
-  const GTP_COLS = 'ABCDEFGHJKLMNOPQRST'; // no I
 
   const boardFrame = document.getElementById('boardFrame');
   const canvas = document.getElementById('coachCanvas');
   const ctx = canvas.getContext('2d');
-  const matchInfo = document.getElementById('matchInfo');
-  const blackWinLabel = document.getElementById('blackWinLabel');
-  const whiteWinLabel = document.getElementById('whiteWinLabel');
-  const scoreLeadLabel = document.getElementById('scoreLeadLabel');
-  const winrateBlackBar = document.getElementById('winrateBlackBar');
-  const engineStatus = document.getElementById('engineStatus');
-  const movesList = document.getElementById('movesList');
-  const clearPvBtn = document.getElementById('clearPvBtn');
+
+  const hudDad = document.getElementById('hudDad');
+  const hudDadStone = document.getElementById('hudDadStone');
+  const hudDadTime = document.getElementById('hudDadTime');
+  const hudDadCap = document.getElementById('hudDadCap');
+  const hudMe = document.getElementById('hudMe');
+  const hudMeStone = document.getElementById('hudMeStone');
+  const hudMeTime = document.getElementById('hudMeTime');
+  const hudMeCap = document.getElementById('hudMeCap');
+  const connDot = document.getElementById('connDot');
+  const toggleHintsBtn = document.getElementById('toggleHintsBtn');
 
   let state = {
     status: 'idle',
@@ -35,12 +37,19 @@
     whitePlayer: 'dad',
     lastMove: null,
     movesCount: 0,
+    captures: { byBlack: 0, byWhite: 0 },
+    timeMs: { dad: 0, me: 0 },
+    turnStartedAt: null,
   };
-  let coachEnabled = true;
+
   let analysis = null;
-  let selectedMoveIdx = null;
+  let showHints = true; // Toggled with 't' key or T button
+  let serverClockOffsetMs = 0;
   let ws = null;
+  let wsConnected = false;
+  let onlinePlayers = [];
   let reconnectTimer = null;
+  let pingTimer = null;
 
   let boardCssSize = 0;
   let padding = 0;
@@ -49,15 +58,31 @@
   let dpr = 1;
   let woodCanvas = document.createElement('canvas');
 
-  function formatHandicap(h) {
-    return Number(h) === 0 ? '호선' : `${h}점`;
+  function getBlackPlayer(wp = state.whitePlayer) {
+    return wp === 'dad' ? 'me' : 'dad';
   }
 
-  function formatScoreLead(scoreBlack) {
-    if (typeof scoreBlack !== 'number') return '대기 중';
-    const abs = Math.abs(scoreBlack).toFixed(1);
-    if (Math.abs(scoreBlack) < 0.05) return '호가';
-    return scoreBlack > 0 ? `흑 +${abs}집` : `백 +${abs}집`;
+  function getTurnPlayer() {
+    return state.turn === WHITE ? state.whitePlayer : getBlackPlayer();
+  }
+
+  function formatDuration(totalSec) {
+    const s = Math.max(0, Math.floor(Number(totalSec) || 0));
+    const hrs = Math.floor(s / 3600);
+    const mins = Math.floor((s % 3600) / 60);
+    const secs = s % 60;
+    const mm = String(mins).padStart(2, '0');
+    const ss = String(secs).padStart(2, '0');
+    return hrs > 0 ? `${hrs}:${mm}:${ss}` : `${mm}:${ss}`;
+  }
+
+  function getCurrentElapsedMs(player) {
+    let total = Number(state.timeMs?.[player]) || 0;
+    if (state.status === 'playing' && state.turnStartedAt && getTurnPlayer() === player) {
+      const now = Date.now() + serverClockOffsetMs;
+      total += Math.max(0, now - state.turnStartedAt);
+    }
+    return total;
   }
 
   function parseGtpMove(moveStr) {
@@ -75,71 +100,188 @@
     return analysis.movesCount === state.movesCount && analysis.handicap === state.handicap;
   }
 
+  function toggleHints() {
+    showHints = !showHints;
+    toggleHintsBtn.classList.toggle('active', showHints);
+    toggleHintsBtn.setAttribute('aria-pressed', String(showHints));
+    render();
+  }
+
+  function updateClockDisplay() {
+    const dadSecs = Math.floor(getCurrentElapsedMs('dad') / 1000);
+    const meSecs = Math.floor(getCurrentElapsedMs('me') / 1000);
+    hudDadTime.textContent = formatDuration(dadSecs);
+    hudMeTime.textContent = formatDuration(meSecs);
+  }
+
+  function updateHud() {
+    const dadIsWhite = state.whitePlayer === 'dad';
+    hudDadStone.classList.toggle('white', dadIsWhite);
+    hudDadStone.classList.toggle('black', !dadIsWhite);
+    hudMeStone.classList.toggle('white', !dadIsWhite);
+    hudMeStone.classList.toggle('black', dadIsWhite);
+
+    const tp = getTurnPlayer();
+    const active = state.status === 'playing';
+    hudDad.classList.toggle('active', active && tp === 'dad');
+    hudMe.classList.toggle('active', active && tp === 'me');
+
+    const caps = state.captures || { byBlack: 0, byWhite: 0 };
+    hudDadCap.textContent = `사석 ${dadIsWhite ? caps.byWhite : caps.byBlack}`;
+    hudMeCap.textContent = `사석 ${dadIsWhite ? caps.byBlack : caps.byWhite}`;
+
+    connDot.classList.remove('connected', 'waiting');
+    if (wsConnected) {
+      const both = onlinePlayers.includes('dad') && onlinePlayers.includes('me');
+      connDot.classList.add(both ? 'connected' : 'waiting');
+    }
+
+    updateClockDisplay();
+  }
+
   function buildWoodTexture(pixelSize) {
     woodCanvas.width = pixelSize;
     woodCanvas.height = pixelSize;
     const wctx = woodCanvas.getContext('2d');
+
     const grad = wctx.createLinearGradient(0, 0, pixelSize, pixelSize);
     grad.addColorStop(0, '#e3be80');
     grad.addColorStop(0.5, '#d8af6d');
     grad.addColorStop(1, '#c99c58');
     wctx.fillStyle = grad;
     wctx.fillRect(0, 0, pixelSize, pixelSize);
+
+    wctx.save();
     for (let y = 0; y < pixelSize; y += 2) {
       const n1 = Math.sin(y * 0.032) * 0.5 + Math.cos(y * 0.011) * 0.5;
-      const alpha = 0.025 + Math.abs(n1) * 0.04;
-      wctx.fillStyle = n1 > 0 ? `rgba(116,74,30,${alpha.toFixed(3)})` : `rgba(255,232,188,${(alpha * 0.5).toFixed(3)})`;
+      const n2 = Math.sin(y * 0.17) * 0.5;
+      const alpha = 0.025 + Math.abs(n1) * 0.045 + Math.max(0, n2) * 0.02;
+      wctx.fillStyle =
+        n1 > 0
+          ? `rgba(116, 74, 30, ${alpha.toFixed(3)})`
+          : `rgba(255, 232, 188, ${(alpha * 0.55).toFixed(3)})`;
       wctx.fillRect(0, y, pixelSize, 2);
     }
+
+    wctx.lineWidth = Math.max(1, pixelSize * 0.0022);
+    const bandCount = 26;
+    for (let i = 0; i < bandCount; i++) {
+      const baseY = (i / bandCount) * pixelSize;
+      wctx.beginPath();
+      wctx.strokeStyle =
+        i % 2 === 0 ? 'rgba(112, 68, 24, 0.055)' : 'rgba(255, 235, 195, 0.045)';
+      for (let x = 0; x <= pixelSize; x += pixelSize / 24) {
+        const offset =
+          Math.sin(x * 0.006 + i * 0.9) * (pixelSize * 0.012) +
+          Math.cos(x * 0.014 - i * 0.5) * (pixelSize * 0.004);
+        if (x === 0) wctx.moveTo(x, baseY + offset);
+        else wctx.lineTo(x, baseY + offset);
+      }
+      wctx.stroke();
+    }
+
+    const vig = wctx.createRadialGradient(
+      pixelSize * 0.48,
+      pixelSize * 0.44,
+      pixelSize * 0.25,
+      pixelSize * 0.5,
+      pixelSize * 0.5,
+      pixelSize * 0.72
+    );
+    vig.addColorStop(0, 'rgba(255, 246, 224, 0.08)');
+    vig.addColorStop(1, 'rgba(72, 42, 14, 0.14)');
+    wctx.fillStyle = vig;
+    wctx.fillRect(0, 0, pixelSize, pixelSize);
+    wctx.restore();
   }
 
   function resize() {
     dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const isLandscape = window.innerWidth >= window.innerHeight;
-    const pane = boardFrame.parentElement.getBoundingClientRect();
-    const maxSize = isLandscape
-      ? Math.min(pane.width - 8, window.innerHeight - 28)
-      : Math.min(window.innerWidth - 28, window.innerHeight * 0.56);
-    boardCssSize = Math.max(250, Math.floor(maxSize));
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const isLandscape = vw >= vh;
+
+    const maxByHeight = vh - 18;
+    const maxByWidth = vw - 18;
+    boardCssSize = Math.max(
+      260,
+      Math.floor(
+        isLandscape
+          ? Math.min(maxByHeight, vw - 144)
+          : Math.min(maxByWidth, vh - 144)
+      )
+    );
+
     boardFrame.style.width = `${boardCssSize}px`;
     boardFrame.style.height = `${boardCssSize}px`;
+
     canvas.width = Math.round(boardCssSize * dpr);
     canvas.height = Math.round(boardCssSize * dpr);
-    padding = boardCssSize * 0.048;
+
+    padding = boardCssSize * 0.056;
     cellSize = (boardCssSize - padding * 2) / (SIZE - 1);
-    stoneRadius = cellSize * 0.46;
+    stoneRadius = cellSize * 0.47;
+
     buildWoodTexture(canvas.width);
     render();
   }
 
   function gridToPixel(x, y) {
-    return { px: padding + x * cellSize, py: padding + y * cellSize };
+    return {
+      px: padding + x * cellSize,
+      py: padding + y * cellSize,
+    };
   }
 
   function drawStone(px, py, color, alpha = 1) {
     ctx.save();
     ctx.globalAlpha = alpha;
+
     ctx.beginPath();
-    ctx.arc(px + stoneRadius * 0.1, py + stoneRadius * 0.15, stoneRadius, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(20,12,5,0.38)';
+    ctx.arc(px + stoneRadius * 0.11, py + stoneRadius * 0.16, stoneRadius * 1.01, 0, Math.PI * 2);
+    ctx.fillStyle = color === BLACK ? 'rgba(20, 12, 5, 0.42)' : 'rgba(32, 20, 10, 0.34)';
     ctx.fill();
 
     ctx.beginPath();
     ctx.arc(px, py, stoneRadius, 0, Math.PI * 2);
+
     if (color === BLACK) {
-      const g = ctx.createRadialGradient(px - stoneRadius * 0.3, py - stoneRadius * 0.3, stoneRadius * 0.1, px, py, stoneRadius);
+      const g = ctx.createRadialGradient(
+        px - stoneRadius * 0.32,
+        py - stoneRadius * 0.34,
+        stoneRadius * 0.08,
+        px,
+        py,
+        stoneRadius
+      );
       g.addColorStop(0, '#5a5f66');
-      g.addColorStop(0.5, '#1d1f21');
+      g.addColorStop(0.28, '#26292c');
+      g.addColorStop(0.75, '#111214');
       g.addColorStop(1, '#070809');
       ctx.fillStyle = g;
     } else {
-      const g = ctx.createRadialGradient(px - stoneRadius * 0.3, py - stoneRadius * 0.3, stoneRadius * 0.06, px, py, stoneRadius);
+      const g = ctx.createRadialGradient(
+        px - stoneRadius * 0.32,
+        py - stoneRadius * 0.34,
+        stoneRadius * 0.06,
+        px,
+        py,
+        stoneRadius
+      );
       g.addColorStop(0, '#ffffff');
-      g.addColorStop(0.75, '#e8e3d8');
+      g.addColorStop(0.55, '#f2efe8');
+      g.addColorStop(0.86, '#dfd9cc');
       g.addColorStop(1, '#c3bbaa');
       ctx.fillStyle = g;
     }
     ctx.fill();
+
+    if (color === WHITE) {
+      ctx.lineWidth = Math.max(0.6, stoneRadius * 0.045);
+      ctx.strokeStyle = 'rgba(90, 72, 50, 0.24)';
+      ctx.stroke();
+    }
+
     ctx.restore();
   }
 
@@ -147,45 +289,57 @@
     if (!boardCssSize) return;
     ctx.save();
     ctx.scale(dpr, dpr);
+
     ctx.drawImage(woodCanvas, 0, 0, boardCssSize, boardCssSize);
 
     const lineStart = padding;
     const lineEnd = padding + (SIZE - 1) * cellSize;
-    ctx.strokeStyle = 'rgba(34,21,10,0.82)';
-    for (let i = 0; i < SIZE; i++) {
-      const p = padding + i * cellSize;
-      ctx.lineWidth = i === 0 || i === SIZE - 1 ? 1.4 : 0.9;
-      ctx.beginPath();
-      ctx.moveTo(lineStart, p);
-      ctx.lineTo(lineEnd, p);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(p, lineStart);
-      ctx.lineTo(p, lineEnd);
-      ctx.stroke();
-    }
+    ctx.strokeStyle = 'rgba(34, 21, 10, 0.84)';
 
-    // Coordinates (subtle, useful for reading KataGo moves)
-    ctx.fillStyle = 'rgba(54,34,16,0.68)';
-    ctx.font = `600 ${Math.max(8, cellSize * 0.28)}px sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
     for (let i = 0; i < SIZE; i++) {
       const pos = padding + i * cellSize;
-      ctx.fillText(GTP_COLS[i], pos, padding * 0.42);
-      ctx.fillText(String(SIZE - i), padding * 0.42, pos);
+      const isEdge = i === 0 || i === SIZE - 1;
+      ctx.lineWidth = isEdge ? Math.max(1.4, cellSize * 0.046) : Math.max(0.9, cellSize * 0.028);
+
+      ctx.beginPath();
+      ctx.moveTo(lineStart, pos);
+      ctx.lineTo(lineEnd, pos);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(pos, lineStart);
+      ctx.lineTo(pos, lineEnd);
+      ctx.stroke();
     }
 
-    // Star points
-    ctx.fillStyle = 'rgba(28,17,8,0.88)';
+    // Coordinates (A-T excluding I, 1-19) on all four sides
+    ctx.save();
+    ctx.fillStyle = 'rgba(54, 34, 16, 0.72)';
+    const coordFontSize = Math.max(9, Math.min(13, cellSize * 0.28));
+    ctx.font = `600 ${coordFontSize}px -apple-system, BlinkMacSystemFont, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const edgeOffset = Math.max(coordFontSize * 0.72, (padding - stoneRadius) * 0.56);
+    for (let i = 0; i < SIZE; i++) {
+      const pos = padding + i * cellSize;
+      const col = GTP_COLS[i];
+      const row = String(SIZE - i);
+      ctx.fillText(col, pos, edgeOffset);
+      ctx.fillText(col, pos, boardCssSize - edgeOffset);
+      ctx.fillText(row, edgeOffset, pos);
+      ctx.fillText(row, boardCssSize - edgeOffset, pos);
+    }
+    ctx.restore();
+
+    const starR = Math.max(2.6, cellSize * 0.095);
+    ctx.fillStyle = 'rgba(28, 17, 8, 0.9)';
     for (const [sx, sy] of STAR_POINTS) {
       const { px, py } = gridToPixel(sx, sy);
       ctx.beginPath();
-      ctx.arc(px, py, Math.max(2.4, cellSize * 0.09), 0, Math.PI * 2);
+      ctx.arc(px, py, starR, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Stones
     for (let y = 0; y < SIZE; y++) {
       for (let x = 0; x < SIZE; x++) {
         const val = state.board[y * SIZE + x];
@@ -195,165 +349,83 @@
       }
     }
 
-    // Last move dot
     if (state.lastMove) {
       const val = state.board[state.lastMove.y * SIZE + state.lastMove.x];
       if (val !== EMPTY) {
         const { px, py } = gridToPixel(state.lastMove.x, state.lastMove.y);
         ctx.beginPath();
-        ctx.arc(px, py, stoneRadius * 0.24, 0, Math.PI * 2);
+        ctx.arc(px, py, stoneRadius * 0.25, 0, Math.PI * 2);
         ctx.fillStyle = val === BLACK ? '#ff8a4c' : '#d9482b';
         ctx.fill();
       }
     }
 
-    // KataGo Recommendations overlay
-    if (isAnalysisFresh() && Array.isArray(analysis.topMoves)) {
-      if (selectedMoveIdx !== null && analysis.topMoves[selectedMoveIdx]) {
-        // Draw PV sequence (expected joseki/continuation)
-        const moveObj = analysis.topMoves[selectedMoveIdx];
-        const pv = Array.isArray(moveObj.pv) && moveObj.pv.length > 0 ? moveObj.pv : [moveObj.move];
-        let pvColor = state.turn;
-        pv.slice(0, 10).forEach((mStr, idx) => {
-          const pt = parseGtpMove(mStr);
-          if (!pt) return;
-          const { px, py } = gridToPixel(pt.x, pt.y);
-          drawStone(px, py, pvColor, 0.88);
-          ctx.fillStyle = pvColor === BLACK ? '#fff' : '#1a1a1a';
-          ctx.font = `700 ${Math.max(10, stoneRadius * 0.9)}px sans-serif`;
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(String(idx + 1), px, py + 0.5);
-          pvColor = pvColor === BLACK ? WHITE : BLACK;
-        });
-      } else {
-        // Draw top candidate markers (1, 2, 3...)
-        analysis.topMoves.slice(0, 5).forEach((m, i) => {
-          const pt = Number.isInteger(m.x) && Number.isInteger(m.y) ? { x: m.x, y: m.y } : parseGtpMove(m.move);
-          if (!pt) return;
-          const { px, py } = gridToPixel(pt.x, pt.y);
-          const color = RANK_COLORS[i] || '#c5b49f';
-          ctx.save();
-          ctx.beginPath();
-          ctx.arc(px, py, stoneRadius * 0.88, 0, Math.PI * 2);
-          ctx.fillStyle = color;
-          ctx.globalAlpha = i === 0 ? 0.92 : 0.78;
-          ctx.fill();
-          ctx.lineWidth = 2;
-          ctx.strokeStyle = '#1e1610';
-          ctx.stroke();
+    // KataGo candidate move markers (toggled via 't' key or T button)
+    if (showHints && isAnalysisFresh() && Array.isArray(analysis.topMoves)) {
+      analysis.topMoves.slice(0, 5).forEach((m, i) => {
+        const pt = Number.isInteger(m.x) && Number.isInteger(m.y) ? { x: m.x, y: m.y } : parseGtpMove(m.move);
+        if (!pt) return;
+        const { px, py } = gridToPixel(pt.x, pt.y);
+        const color = RANK_COLORS[i] || '#c5b49f';
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(px, py, stoneRadius * 0.88, 0, Math.PI * 2);
+        ctx.fillStyle = color;
+        ctx.globalAlpha = i === 0 ? 0.92 : 0.78;
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#1e1610';
+        ctx.stroke();
 
-          ctx.globalAlpha = 1;
-          ctx.fillStyle = '#19120c';
-          ctx.font = `800 ${Math.max(10, stoneRadius * 0.95)}px sans-serif`;
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(String(i + 1), px, py + 0.5);
-          ctx.restore();
-        });
-      }
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = '#19120c';
+        ctx.font = `800 ${Math.max(10, stoneRadius * 0.95)}px sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(String(i + 1), px, py + 0.5);
+        ctx.restore();
+      });
     }
 
     ctx.restore();
   }
 
-  function renderPanel() {
-    const wpLabel = PLAYER_LABELS[state.whitePlayer] || '김연성';
-    const turnLabel = state.turn === WHITE ? wpLabel : PLAYER_LABELS[state.whitePlayer === 'dad' ? 'me' : 'dad'];
-    const statusText = state.status === 'playing'
-      ? `${formatHandicap(state.handicap)} · 백 ${wpLabel} · ${state.movesCount}수 · ${turnLabel} 차례`
-      : state.status === 'finished'
-        ? '대국 종료'
-        : '대국 대기 중';
-    matchInfo.textContent = statusText;
-    clearPvBtn.classList.toggle('hidden', selectedMoveIdx === null);
-
-    if (!analysis) {
-      scoreLeadLabel.textContent = '대기 중';
-      engineStatus.textContent = 'Colab KataGo 대기 중 (꺼져 있으면 응답 없음)';
-      movesList.innerHTML = '<li class="moves-empty">Colab 노트북을 실행하면 현재 수순의 추천수가 바로 표시됩니다.</li>';
-      return;
-    }
-
-    const fresh = isAnalysisFresh();
-    if (typeof analysis.winrateBlack === 'number') {
-      const bPct = Math.max(0, Math.min(100, analysis.winrateBlack * 100));
-      const wPct = 100 - bPct;
-      blackWinLabel.textContent = `흑 ${bPct.toFixed(1)}%`;
-      whiteWinLabel.textContent = `백 ${wPct.toFixed(1)}%`;
-      winrateBlackBar.style.width = `${bPct.toFixed(1)}%`;
-    }
-    scoreLeadLabel.textContent = formatScoreLead(analysis.scoreLeadBlack);
-
-    const timeStr = new Date(analysis.updatedAt).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-    engineStatus.textContent = fresh
-      ? `${analysis.model || 'KataGo'} · ${analysis.visits || 0} visits · ${timeStr}`
-      : `새 수 분석 중… (이전: ${analysis.movesCount}수)`;
-
-    movesList.innerHTML = '';
-    const top = Array.isArray(analysis.topMoves) ? analysis.topMoves : [];
-    if (top.length === 0) {
-      movesList.innerHTML = '<li class="moves-empty">추천수 없음</li>';
-      return;
-    }
-
-    top.slice(0, 5).forEach((m, i) => {
-      const li = document.createElement('li');
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `move-item${selectedMoveIdx === i ? ' selected' : ''}`;
-
-      const rank = document.createElement('span');
-      rank.className = `move-rank r${i + 1}`;
-      rank.textContent = String(i + 1);
-
-      const mid = document.createElement('div');
-      const coord = document.createElement('div');
-      coord.className = 'move-coord';
-      coord.textContent = m.move || '—';
-
-      const meta = document.createElement('div');
-      meta.className = 'move-meta';
-      const wrText = typeof m.winrateBlack === 'number'
-        ? `흑 ${(m.winrateBlack * 100).toFixed(1)}%`
-        : '';
-      meta.textContent = [wrText, m.visits ? `${m.visits}v` : ''].filter(Boolean).join(' · ');
-      mid.append(coord, meta);
-
-      const score = document.createElement('div');
-      score.className = 'move-score';
-      score.textContent = formatScoreLead(m.scoreLeadBlack);
-
-      btn.append(rank, mid, score);
-      btn.addEventListener('click', () => {
-        selectedMoveIdx = selectedMoveIdx === i ? null : i;
-        renderPanel();
-        render();
-      });
-
-      li.appendChild(btn);
-      movesList.appendChild(li);
-    });
-  }
-
   function connect() {
     clearTimeout(reconnectTimer);
+    clearInterval(pingTimer);
     if (ws) {
       try { ws.close(); } catch {}
     }
+
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     ws = new WebSocket(`${proto}//${location.host}/api/room`);
+
+    ws.addEventListener('open', () => {
+      wsConnected = true;
+      updateHud();
+      pingTimer = setInterval(() => {
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'ping' }));
+        }
+      }, 25000);
+    });
 
     ws.addEventListener('message', (e) => {
       let msg;
       try { msg = JSON.parse(e.data); } catch { return; }
 
-      if (typeof msg.coachEnabled === 'boolean') coachEnabled = msg.coachEnabled;
-      if (msg.coachAnalysis !== undefined) analysis = msg.coachAnalysis;
+      if (typeof msg.serverNow === 'number') {
+        serverClockOffsetMs = msg.serverNow - Date.now();
+      }
+      if (Array.isArray(msg.onlinePlayers)) {
+        onlinePlayers = msg.onlinePlayers;
+      }
+      if (msg.coachAnalysis !== undefined) {
+        analysis = msg.coachAnalysis;
+      }
 
       if (msg.state) {
         const s = msg.state;
-        const movesChanged = s.movesCount !== state.movesCount || s.handicap !== state.handicap;
         state = {
           status: s.status || 'idle',
           board: Uint8Array.from(s.board),
@@ -362,27 +434,43 @@
           whitePlayer: s.whitePlayer === 'me' ? 'me' : 'dad',
           lastMove: s.lastMove || null,
           movesCount: Number(s.movesCount) || 0,
+          captures: s.captures && typeof s.captures === 'object'
+            ? { byBlack: Number(s.captures.byBlack) || 0, byWhite: Number(s.captures.byWhite) || 0 }
+            : { byBlack: 0, byWhite: 0 },
+          timeMs: s.timeMs || { dad: 0, me: 0 },
+          turnStartedAt: s.turnStartedAt || null,
         };
-        if (movesChanged) selectedMoveIdx = null;
       }
 
-      renderPanel();
+      updateHud();
       render();
     });
 
     ws.addEventListener('close', () => {
+      clearInterval(pingTimer);
+      wsConnected = false;
+      updateHud();
       reconnectTimer = setTimeout(connect, 3000);
     });
   }
 
-  clearPvBtn.addEventListener('click', () => {
-    selectedMoveIdx = null;
-    renderPanel();
-    render();
+  toggleHintsBtn.addEventListener('click', toggleHints);
+
+  window.addEventListener('keydown', (e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const tag = (e.target?.tagName || '').toLowerCase();
+    if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+    if (e.key === 't' || e.key === 'T') {
+      e.preventDefault();
+      toggleHints();
+    }
   });
 
+  setInterval(updateClockDisplay, 1000);
   window.addEventListener('resize', resize);
+  window.addEventListener('orientationchange', () => setTimeout(resize, 120));
+
   resize();
-  renderPanel();
+  updateHud();
   connect();
 })();

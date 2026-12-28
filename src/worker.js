@@ -217,9 +217,44 @@ export class GameRoom {
     return null;
   }
 
+  computeCaptures() {
+    const sim = new Uint8Array(SIZE * SIZE);
+    const h = Number(this.state.handicap) || 0;
+    for (const [x, y] of HANDICAP_POINTS[h] || []) {
+      sim[idx(x, y)] = BLACK;
+    }
+
+    let byBlack = 0;
+    let byWhite = 0;
+
+    for (const m of this.state.moves || []) {
+      if (!inBounds(m.x, m.y)) continue;
+      const color = m.c === WHITE ? WHITE : BLACK;
+      const opp = color === BLACK ? WHITE : BLACK;
+      sim[idx(m.x, m.y)] = color;
+
+      for (const [dx, dy] of DIRS) {
+        const nx = m.x + dx;
+        const ny = m.y + dy;
+        if (!inBounds(nx, ny) || sim[idx(nx, ny)] !== opp) continue;
+        const grp = getGroupAndLiberties(sim, nx, ny);
+        if (grp.liberties === 0) {
+          for (const [sx, sy] of grp.stones) {
+            sim[idx(sx, sy)] = EMPTY;
+            if (color === BLACK) byBlack++;
+            else byWhite++;
+          }
+        }
+      }
+    }
+
+    return { byBlack, byWhite };
+  }
+
   getSyncPayload(type = 'sync', extra = {}) {
     const sockets = this.ctx.getWebSockets();
     const onlinePlayers = this.getOnlinePlayers();
+    const captures = this.computeCaptures();
     return JSON.stringify({
       type,
       serverNow: Date.now(),
@@ -240,6 +275,7 @@ export class GameRoom {
         canUndo: this.state.status === 'playing' && this.state.history.length > 0,
         movesCount: this.state.moves.length,
         moves: this.state.moves,
+        captures,
         startedAt: this.state.startedAt,
         turnStartedAt: this.state.turnStartedAt,
         timeMs: this.state.timeMs,

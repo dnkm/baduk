@@ -8,54 +8,69 @@
   />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="theme-color" content="#261d16" />
-  <title>바둑 코치 (KataGo)</title>
+  <meta name="apple-mobile-web-app-title" content="바둑 코치" />
+  <meta name="theme-color" content="#d8ae6e" />
+  <title>바둑 코치</title>
+
+  <link rel="manifest" href="manifest.json" />
+  <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
-  <link rel="stylesheet" href="coach.css" />
+  <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <main class="coach-app">
-    <section class="board-pane">
+  <main class="app" id="app">
+    <div class="board-stage" id="boardStage">
       <div class="board-frame" id="boardFrame">
-        <canvas id="coachCanvas" aria-label="AI 추천수 바둑판"></canvas>
+        <canvas id="coachCanvas" aria-label="19줄 바둑판 (코치)"></canvas>
       </div>
-    </section>
+    </div>
 
-    <aside class="side-pane">
-      <header class="side-header">
-        <div>
-          <h1 class="coach-title">AI 코치</h1>
-          <p class="coach-sub" id="matchInfo">연결 중…</p>
+    <!-- Same minimal dual-player HUD as the main game board -->
+    <nav class="hud" id="hud" aria-label="바둑 코치 조작">
+      <div class="hud-players">
+        <div class="hud-player" id="hudDad" aria-live="polite">
+          <div class="hud-player-top">
+            <span class="mini-stone white" id="hudDadStone"></span>
+            <span class="hud-player-name">연성</span>
+            <span class="conn-dot" id="connDot" aria-hidden="true"></span>
+          </div>
+          <div class="hud-player-stats">
+            <span class="hud-time" id="hudDadTime">00:00</span>
+            <span class="hud-cap" id="hudDadCap">사석 0</span>
+          </div>
         </div>
-      </header>
-
-      <section class="eval-card">
-        <div class="eval-top">
-          <span class="eval-side black" id="blackWinLabel">흑 —%</span>
-          <strong class="score-lead" id="scoreLeadLabel">대기 중</strong>
-          <span class="eval-side white" id="whiteWinLabel">백 —%</span>
+        <div class="hud-player" id="hudMe" aria-live="polite">
+          <div class="hud-player-top">
+            <span class="mini-stone black" id="hudMeStone"></span>
+            <span class="hud-player-name">철호</span>
+          </div>
+          <div class="hud-player-stats">
+            <span class="hud-time" id="hudMeTime">00:00</span>
+            <span class="hud-cap" id="hudMeCap">사석 0</span>
+          </div>
         </div>
-        <div class="winrate-bar">
-          <div class="winrate-black" id="winrateBlackBar" style="width: 50%"></div>
-        </div>
-        <p class="engine-status" id="engineStatus">Colab KataGo 분석 대기 중</p>
-      </section>
-
-      <section class="moves-card">
-        <div class="moves-header">
-          <h2>추천수 (정석/핵심)</h2>
-          <button type="button" class="clear-pv-btn hidden" id="clearPvBtn">수순 닫기</button>
-        </div>
-        <ul class="moves-list" id="movesList">
-          <li class="moves-empty">Colab 노트북을 실행하면 현재 수순의 추천수가 바로 표시됩니다.</li>
-        </ul>
-      </section>
-
-      <footer class="side-footer">
-        <a href="/" class="footer-link">대국판으로</a>
-        <a href="/api/sgf" class="footer-link" download="baduk.sgf">SGF 받기</a>
-      </footer>
-    </aside>
+      </div>
+      <div class="hud-actions">
+        <button
+          type="button"
+          class="hud-btn active"
+          id="toggleHintsBtn"
+          aria-pressed="true"
+          aria-label="추천수 토글 (T)"
+          title="추천수 표시/숨기기 (T 키)"
+        >T</button>
+        <a
+          href="/"
+          class="hud-btn"
+          aria-label="대국판으로 이동"
+          title="대국판으로 이동"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M15 18l-6-6 6-6" />
+          </svg>
+        </a>
+      </div>
+    </nav>
   </main>
 
   <script src="coach.js"></script>

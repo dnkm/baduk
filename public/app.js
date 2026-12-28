@@ -51,10 +51,15 @@
   const boardFrame = document.getElementById('boardFrame');
   const canvas = document.getElementById('boardCanvas');
   const ctx = canvas.getContext('2d');
-  const turnStone = document.getElementById('turnStone');
+  const hudDad = document.getElementById('hudDad');
+  const hudDadStone = document.getElementById('hudDadStone');
+  const hudDadTime = document.getElementById('hudDadTime');
+  const hudDadCap = document.getElementById('hudDadCap');
+  const hudMe = document.getElementById('hudMe');
+  const hudMeStone = document.getElementById('hudMeStone');
+  const hudMeTime = document.getElementById('hudMeTime');
+  const hudMeCap = document.getElementById('hudMeCap');
   const connDot = document.getElementById('connDot');
-  const hudTurnName = document.getElementById('hudTurnName');
-  const hudTurnTime = document.getElementById('hudTurnTime');
   const undoBtn = document.getElementById('undoBtn');
   const menuBtn = document.getElementById('menuBtn');
 
@@ -133,6 +138,7 @@
   let isCounting = false;
   let deadStones = new Set(); // indices (y * SIZE + x)
   let baseCaptures = { byBlack: 0, byWhite: 0 };
+  let liveCaptures = { byBlack: 0, byWhite: 0 };
   let lastCountingSummary = null;
 
   // Time tracking (no time limit, pure tracking)
@@ -278,10 +284,10 @@
   }
 
   function updateClockDisplay() {
-    const tp = getTurnPlayer();
-    hudTurnName.textContent = PLAYER_SHORT[tp] || '';
-    const secs = Math.floor(getCurrentElapsedMs(tp) / 1000);
-    hudTurnTime.textContent = formatDuration(secs);
+    const dadSecs = Math.floor(getCurrentElapsedMs('dad') / 1000);
+    const meSecs = Math.floor(getCurrentElapsedMs('me') / 1000);
+    hudDadTime.textContent = formatDuration(dadSecs);
+    hudMeTime.textContent = formatDuration(meSecs);
   }
 
   function getGroupAndLiberties(b, startX, startY) {
@@ -610,6 +616,9 @@
           : null;
         remoteCanUndo = Boolean(s.canUndo);
         moves = Array.isArray(s.moves) ? s.moves : [];
+        liveCaptures = s.captures && typeof s.captures === 'object'
+          ? { byBlack: Number(s.captures.byBlack) || 0, byWhite: Number(s.captures.byWhite) || 0 }
+          : computeCapturesFromMoves();
         timeMs = s.timeMs || { dad: 0, me: 0 };
         turnStartedAt = s.turnStartedAt || null;
         lastResult = s.lastResult || msg.lastResult || null;
@@ -656,8 +665,22 @@
   }
 
   function updateHud() {
-    turnStone.classList.toggle('black', turn === BLACK);
-    turnStone.classList.toggle('white', turn === WHITE);
+    const dadIsWhite = whitePlayer === 'dad';
+    hudDadStone.classList.toggle('white', dadIsWhite);
+    hudDadStone.classList.toggle('black', !dadIsWhite);
+    hudMeStone.classList.toggle('white', !dadIsWhite);
+    hudMeStone.classList.toggle('black', dadIsWhite);
+
+    const tp = getTurnPlayer();
+    const active = gameStatus === 'playing';
+    hudDad.classList.toggle('active', active && tp === 'dad');
+    hudMe.classList.toggle('active', active && tp === 'me');
+
+    const caps = (ws && ws.readyState === WebSocket.OPEN) ? liveCaptures : computeCapturesFromMoves();
+    const dadCap = dadIsWhite ? caps.byWhite : caps.byBlack;
+    const meCap = dadIsWhite ? caps.byBlack : caps.byWhite;
+    hudDadCap.textContent = `사석 ${dadCap}`;
+    hudMeCap.textContent = `사석 ${meCap}`;
 
     undoBtn.disabled = !canLocalPlayerUndo();
 

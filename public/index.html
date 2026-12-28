@@ -30,39 +30,56 @@
 
     <!-- Minimal floating controls tucked into the spare margin -->
     <nav class="hud" id="hud" aria-label="바둑 조작">
-      <div class="turn-indicator" id="turnIndicator" title="현재 차례" aria-live="polite">
-        <span class="turn-stone black" id="turnStone"></span>
-        <span class="conn-dot" id="connDot" aria-hidden="true"></span>
+      <div class="hud-players">
+        <div class="hud-player" id="hudDad" aria-live="polite">
+          <div class="hud-player-top">
+            <span class="mini-stone white" id="hudDadStone"></span>
+            <span class="hud-player-name">연성</span>
+            <span class="conn-dot" id="connDot" aria-hidden="true"></span>
+          </div>
+          <div class="hud-player-stats">
+            <span class="hud-time" id="hudDadTime">00:00</span>
+            <span class="hud-cap" id="hudDadCap">사석 0</span>
+          </div>
+        </div>
+        <div class="hud-player" id="hudMe" aria-live="polite">
+          <div class="hud-player-top">
+            <span class="mini-stone black" id="hudMeStone"></span>
+            <span class="hud-player-name">철호</span>
+          </div>
+          <div class="hud-player-stats">
+            <span class="hud-time" id="hudMeTime">00:00</span>
+            <span class="hud-cap" id="hudMeCap">사석 0</span>
+          </div>
+        </div>
       </div>
-      <div class="hud-clock" id="hudClock" aria-label="현재 차례 경과 시간">
-        <span class="hud-turn-name" id="hudTurnName">연성</span>
-        <span class="hud-turn-time" id="hudTurnTime">00:00</span>
+      <div class="hud-actions">
+        <button
+          type="button"
+          class="hud-btn"
+          id="undoBtn"
+          aria-label="무르기"
+          title="무르기"
+          disabled
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M9 14L4 9l5-5" />
+            <path d="M20 20v-7a4 4 0 0 0-4-4H4" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          class="hud-btn"
+          id="menuBtn"
+          aria-label="메뉴"
+          title="메뉴 / 대국 종료 / 기록"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+            <path d="M3 3v5h5" />
+          </svg>
+        </button>
       </div>
-      <button
-        type="button"
-        class="hud-btn"
-        id="undoBtn"
-        aria-label="무르기"
-        title="무르기"
-        disabled
-      >
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M9 14L4 9l5-5" />
-          <path d="M20 20v-7a4 4 0 0 0-4-4H4" />
-        </svg>
-      </button>
-      <button
-        type="button"
-        class="hud-btn"
-        id="menuBtn"
-        aria-label="메뉴"
-        title="메뉴 / 대국 종료 / 기록"
-      >
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
-          <path d="M3 3v5h5" />
-        </svg>
-      </button>
     </nav>
 
     <!-- Player selection (persisted forever, no password) -->
