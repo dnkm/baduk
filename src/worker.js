@@ -296,9 +296,14 @@ export class GameRoom {
   }
 
   async fetch(request) {
-    await this.ensureState();
     const url = new URL(request.url);
     const { pathname } = url;
+
+    if (pathname.startsWith('/api/learn/')) {
+      return this.handleLearnRequest(request, pathname);
+    }
+
+    await this.ensureState();
 
     const upgradeHeader = request.headers.get('Upgrade');
     if (!upgradeHeader || upgradeHeader.toLowerCase() !== 'websocket') {
@@ -641,6 +646,300 @@ export class GameRoom {
   async webSocketError() {
     this.broadcast('sync', { event: 'peer_change' });
   }
+
+  // Isolated single-player vs AI learning room (uses DO idFromName('learn'))
+  async ensureLearnState() {
+    if (this.learnState) return this.learnState;
+    const saved = await this.ctx.storage.get('learnState');
+    if (saved && Array.isArray(saved.board) && saved.board.length === SIZE * SIZE) {
+      this.learnState = saved;
+    } else {
+      this.learnState = this.createLearnState(4, 'rank_3d', 'idle');
+    }
+    return this.learnState;
+  }
+
+  createLearnState(handicap = 4, aiRank = 'rank_3d', status = 'playing') {
+    const h = HANDICAP_POINTS[handicap] ? Number(handicap) : 0;
+    const allowedRanks = new Set(['rank_3d', 'rank_1d', 'rank_2k', 'rank_5k']);
+    const rank = allowedRanks.has(aiRank) ? aiRank : 'rank_3d';
+    const board = new Array(SIZE * SIZE).fill(EMPTY);
+    const points = HANDICAP_POINTS[h] || [];
+    for (const [x, y] of points) {
+      board[idx(x, y)] = BLACK;
+    }
+    // Human is always Black (1), AI is always White (2).
+    // In handicap games (>=2 stones), White (AI) moves first.
+    const turn = points.length >= 2 ? WHITE : BLACK;
+    return {
+      status, // 'idle' | 'playing'
+      handicap: h,
+      aiRank: rank,
+      humanColor: BLACK,
+      aiColor: WHITE,
+      board,
+      turn,
+      lastMove: null,
+      moves: [],
+      history: [],
+      needsReview: false,
+      needsAiMove: status === 'playing' && turn === WHITE,
+      reviewBaseMoves: null,
+      lastHumanMove: null,
+      review: null,
+      updatedAt: Date.now(),
+    };
+  }
+
+  applyMoveToState(st, x, y, color) {
+    if (!inBounds(x, y) || st.board[idx(x, y)] !== EMPTY) {
+      return { ok: false, reason: 'occupied' };
+    }
+    const nextBoard = st.board.slice();
+    const opp = color === BLACK ? WHITE : BLACK;
+    nextBoard[idx(x, y)] = color;
+
+    let captured = 0;
+    for (const [dx, dy] of DIRS) {
+      const nx = x + dx;
+      const ny = y + dy;
+      if (!inBounds(nx, ny) || nextBoard[idx(nx, ny)] !== opp) continue;
+      const grp = getGroupAndLiberties(nextBoard, nx, ny);
+      if (grp.liberties === 0) {
+        for (const [sx, sy] of grp.stones) {
+          nextBoard[idx(sx, sy)] = EMPTY;
+          captured++;
+        }
+      }
+    }
+
+    const own = getGroupAndLiberties(nextBoard, x, y);
+    if (own.liberties === 0) return { ok: false, reason: 'suicide' };
+
+    if (st.history.length > 0) {
+      const prev = st.history[st.history.length - 1];
+      if (prev.key === boardKey(nextBoard)) return { ok: false, reason: 'ko' };
+    }
+
+    st.history.push({
+      board: st.board.slice(),
+      turn: st.turn,
+      lastMove: st.lastMove ? { ...st.lastMove } : null,
+      key: boardKey(st.board),
+      movesCount: st.moves.length,
+    });
+    if (st.history.length > 320) st.history = st.history.slice(-320);
+
+    st.board = nextBoard;
+    st.lastMove = { x, y };
+    st.moves.push({ x, y, c: color });
+    st.turn = opp;
+    st.updatedAt = Date.now();
+    return { ok: true, captured };
+  }
+
+  computeLearnCaptures(st) {
+    const sim = new Uint8Array(SIZE * SIZE);
+    for (const [x, y] of HANDICAP_POINTS[st.handicap] || []) sim[idx(x, y)] = BLACK;
+    let byBlack = 0;
+    let byWhite = 0;
+    for (const m of st.moves || []) {
+      if (!inBounds(m.x, m.y)) continue;
+      const color = m.c === WHITE ? WHITE : BLACK;
+      const opp = color === BLACK ? WHITE : BLACK;
+      sim[idx(m.x, m.y)] = color;
+      for (const [dx, dy] of DIRS) {
+        const nx = m.x + dx;
+        const ny = m.y + dy;
+        if (!inBounds(nx, ny) || sim[idx(nx, ny)] !== opp) continue;
+        const grp = getGroupAndLiberties(sim, nx, ny);
+        if (grp.liberties === 0) {
+          for (const [sx, sy] of grp.stones) {
+            sim[idx(sx, sy)] = EMPTY;
+            if (color === BLACK) byBlack++;
+            else byWhite++;
+          }
+        }
+      }
+    }
+    return { byBlack, byWhite };
+  }
+
+  getLearnPublicPayload(st) {
+    return {
+      status: st.status,
+      handicap: st.handicap,
+      handicapStones: HANDICAP_POINTS[st.handicap] || [],
+      aiRank: st.aiRank,
+      humanColor: st.humanColor,
+      aiColor: st.aiColor,
+      board: st.board,
+      turn: st.turn,
+      lastMove: st.lastMove,
+      moves: st.moves,
+      movesCount: st.moves.length,
+      captures: this.computeLearnCaptures(st),
+      canUndo: st.history.length > 0,
+      needsReview: Boolean(st.needsReview),
+      needsAiMove: Boolean(st.needsAiMove),
+      reviewBaseMoves: st.reviewBaseMoves,
+      lastHumanMove: st.lastHumanMove,
+      review: st.review,
+      updatedAt: st.updatedAt,
+    };
+  }
+
+  async handleLearnRequest(request, pathname) {
+    const st = await this.ensureLearnState();
+
+    if (pathname === '/api/learn/state' && request.method === 'GET') {
+      return json(this.getLearnPublicPayload(st));
+    }
+
+    if (pathname === '/api/learn/new' && request.method === 'POST') {
+      let body = {};
+      try { body = await request.json(); } catch {}
+      const h = Number(body.handicap);
+      const handicap = HANDICAP_POINTS[h] ? h : 0;
+      const aiRank = String(body.aiRank || 'rank_3d');
+      this.learnState = this.createLearnState(handicap, aiRank, 'playing');
+      await this.ctx.storage.put('learnState', this.learnState);
+      return json(this.getLearnPublicPayload(this.learnState));
+    }
+
+    if (pathname === '/api/learn/move' && request.method === 'POST') {
+      if (st.status !== 'playing') return json({ error: 'No active game' }, 400);
+      if (st.turn !== st.humanColor) return json({ error: 'Wait for AI turn' }, 409);
+
+      let body = {};
+      try { body = await request.json(); } catch {}
+      const x = Number(body.x);
+      const y = Number(body.y);
+      const preMoves = st.moves.slice();
+
+      const res = this.applyMoveToState(st, x, y, st.humanColor);
+      if (!res.ok) return json({ error: res.reason }, 400);
+
+      st.reviewBaseMoves = preMoves;
+      st.lastHumanMove = { x, y, c: st.humanColor };
+      st.needsReview = true;
+      st.needsAiMove = true;
+      st.review = null;
+
+      await this.ctx.storage.put('learnState', st);
+      return json(this.getLearnPublicPayload(st));
+    }
+
+    if (pathname === '/api/learn/replace' && request.method === 'POST') {
+      if (st.status !== 'playing') return json({ error: 'No active game' }, 400);
+      if (st.history.length === 0 || !st.lastHumanMove) {
+        return json({ error: 'Nothing to replace' }, 400);
+      }
+
+      let body = {};
+      try { body = await request.json(); } catch {}
+      const x = Number(body.x);
+      const y = Number(body.y);
+
+      // Revert back to right before the last human move (also strips AI's reply if present)
+      while (st.moves.length > 0 && st.history.length > 0) {
+        const last = st.moves[st.moves.length - 1];
+        const prev = st.history.pop();
+        st.board = prev.board;
+        st.turn = prev.turn;
+        st.lastMove = prev.lastMove;
+        st.moves.pop();
+        if (last.c === st.humanColor) break;
+      }
+
+      const preMoves = st.moves.slice();
+      const res = this.applyMoveToState(st, x, y, st.humanColor);
+      if (!res.ok) {
+        // Reload safe persisted state on invalid replacement
+        this.learnState = await this.ctx.storage.get('learnState');
+        return json({ error: res.reason }, 400);
+      }
+
+      st.reviewBaseMoves = preMoves;
+      st.lastHumanMove = { x, y, c: st.humanColor };
+      st.needsReview = true;
+      st.needsAiMove = true;
+      st.review = null;
+
+      await this.ctx.storage.put('learnState', st);
+      return json(this.getLearnPublicPayload(st));
+    }
+
+    if (pathname === '/api/learn/undo' && request.method === 'POST') {
+      if (st.history.length === 0) return json(this.getLearnPublicPayload(st));
+
+      // Pop back until it is human's turn again (undo AI reply + human move)
+      let popped = 0;
+      while (st.history.length > 0 && popped < 2) {
+        const prev = st.history.pop();
+        st.board = prev.board;
+        st.turn = prev.turn;
+        st.lastMove = prev.lastMove;
+        st.moves.pop();
+        popped++;
+        if (st.turn === st.humanColor) break;
+      }
+
+      st.needsReview = false;
+      st.needsAiMove = st.turn === st.aiColor;
+      st.review = null;
+      st.lastHumanMove = null;
+      st.reviewBaseMoves = null;
+      st.updatedAt = Date.now();
+
+      await this.ctx.storage.put('learnState', st);
+      return json(this.getLearnPublicPayload(st));
+    }
+
+    if (pathname === '/api/learn/review' && request.method === 'POST') {
+      let body = {};
+      try { body = await request.json(); } catch {}
+
+      // Only apply if state hasn't moved on
+      if (body.review) {
+        st.review = {
+          updatedAt: Date.now(),
+          aiRank: String(body.review.aiRank || st.aiRank),
+          humanMove: body.review.humanMove || st.lastHumanMove,
+          humanMoveWinrate: typeof body.review.humanMoveWinrate === 'number' ? body.review.humanMoveWinrate : null,
+          candidates: Array.isArray(body.review.candidates)
+            ? body.review.candidates.slice(0, 5).map((c, i) => ({
+                order: Number(c.order) || i + 1,
+                move: String(c.move || ''),
+                x: Number.isInteger(c.x) ? c.x : null,
+                y: Number.isInteger(c.y) ? c.y : null,
+                winrateBlack: typeof c.winrateBlack === 'number' ? c.winrateBlack : null,
+                humanPrior: typeof c.humanPrior === 'number' ? c.humanPrior : null,
+                visits: Number(c.visits) || 0,
+              }))
+            : [],
+        };
+        st.needsReview = false;
+      }
+
+      if (body.aiMove && st.status === 'playing' && st.turn === st.aiColor) {
+        const ax = Number(body.aiMove.x);
+        const ay = Number(body.aiMove.y);
+        const applied = this.applyMoveToState(st, ax, ay, st.aiColor);
+        if (applied.ok) {
+          st.needsAiMove = false;
+        }
+      } else if (body.clearNeedsAi) {
+        st.needsAiMove = false;
+      }
+
+      st.updatedAt = Date.now();
+      await this.ctx.storage.put('learnState', st);
+      return json({ ok: true, state: this.getLearnPublicPayload(st) });
+    }
+
+    return json({ error: 'Not found' }, 404);
+  }
 }
 
 export default {
@@ -650,6 +949,12 @@ export default {
 
     if (pathname === '/api/health') {
       return json({ ok: true, hasDb: Boolean(env.DB), hasRoom: Boolean(env.GAME_ROOM) });
+    }
+
+    if (pathname.startsWith('/api/learn/')) {
+      const learnId = env.GAME_ROOM.idFromName('learn');
+      const learnStub = env.GAME_ROOM.get(learnId);
+      return learnStub.fetch(request);
     }
 
     if (
@@ -668,6 +973,11 @@ export default {
     if (pathname === '/coach' || pathname === '/coach/') {
       const coachUrl = new URL('/coach.html', request.url);
       return env.ASSETS.fetch(new Request(coachUrl, request));
+    }
+
+    if (pathname === '/learn' || pathname === '/learn/') {
+      const learnUrl = new URL('/learn.html', request.url);
+      return env.ASSETS.fetch(new Request(learnUrl, request));
     }
 
     if (pathname === '/api/games' && request.method === 'GET') {

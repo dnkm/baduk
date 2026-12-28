@@ -371,34 +371,26 @@
       }
     }
 
-    // KataGo human-like rank candidate markers (3단 / 1단 / 2급)
+    // Fixed 3단 KataGo humanSL candidates: 1안, 2안, 3안, 4안, 5안 (distinct coordinates, no overlap)
     if (isAnalysisFresh() && Array.isArray(analysis.topMoves)) {
-      const grouped = new Map();
-      analysis.topMoves.slice(0, 5).forEach((m, i) => {
+      const seen = new Set();
+      let rankNum = 0;
+      for (let i = 0; i < analysis.topMoves.length && rankNum < 5; i++) {
+        const m = analysis.topMoves[i];
         const pt = Number.isInteger(m.x) && Number.isInteger(m.y) ? { x: m.x, y: m.y } : parseGtpMove(m.move);
-        if (!pt) return;
+        if (!pt) continue;
         const key = `${pt.x},${pt.y}`;
-        if (!grouped.has(key)) {
-          grouped.set(key, { x: pt.x, y: pt.y, items: [], firstIndex: i });
-        }
-        grouped.get(key).items.push(m);
-      });
+        if (seen.has(key)) continue;
+        seen.add(key);
 
-      for (const g of grouped.values()) {
-        const { px, py } = gridToPixel(g.x, g.y);
-        const color = RANK_COLORS[g.firstIndex] || '#c5b49f';
-        const labels = g.items
-          .map((m, idx) => m.label || m.shortLabel || String(g.firstIndex + idx + 1))
-          .filter(Boolean);
-        const text = labels.length === 1
-          ? labels[0]
-          : labels.map((l) => l.replace(/단|급/g, '')).join('·');
-
+        rankNum++;
+        const { px, py } = gridToPixel(pt.x, pt.y);
+        const color = RANK_COLORS[rankNum - 1] || '#c5b49f';
         ctx.save();
         ctx.beginPath();
-        ctx.arc(px, py, stoneRadius * 0.92, 0, Math.PI * 2);
+        ctx.arc(px, py, stoneRadius * 0.9, 0, Math.PI * 2);
         ctx.fillStyle = color;
-        ctx.globalAlpha = 0.9;
+        ctx.globalAlpha = rankNum === 1 ? 0.94 : 0.84;
         ctx.fill();
         ctx.lineWidth = 2;
         ctx.strokeStyle = '#1e1610';
@@ -406,15 +398,10 @@
 
         ctx.globalAlpha = 1;
         ctx.fillStyle = '#19120c';
-        const fontSize = text.length >= 3
-          ? Math.max(8, stoneRadius * 0.62)
-          : text.length === 2
-            ? Math.max(9, stoneRadius * 0.72)
-            : Math.max(10, stoneRadius * 0.9);
-        ctx.font = `800 ${fontSize}px -apple-system, BlinkMacSystemFont, sans-serif`;
+        ctx.font = `800 ${Math.max(10, stoneRadius * 0.92)}px -apple-system, BlinkMacSystemFont, sans-serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(text, px, py + 0.5);
+        ctx.fillText(String(rankNum), px, py + 0.5);
         ctx.restore();
       }
     }
