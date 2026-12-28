@@ -652,6 +652,10 @@ export class GameRoom {
     if (this.learnState) return this.learnState;
     const saved = await this.ctx.storage.get('learnState');
     if (saved && Array.isArray(saved.board) && saved.board.length === SIZE * SIZE) {
+      if (saved.status === 'playing' && !saved.ready && !saved.precomputed) {
+        saved.needsPrecompute = true;
+        if (saved.turn === saved.aiColor) saved.needsAiMove = true;
+      }
       this.learnState = saved;
     } else {
       this.learnState = this.createLearnState(4, 'rank_3d', 'idle');
