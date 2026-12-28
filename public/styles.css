@@ -131,8 +131,8 @@ body {
     right: max(10px, calc(var(--safe-right) + 6px));
     top: 50%;
     transform: translateY(-50%);
-    width: 108px;
-    padding: 9px 7px;
+    width: 124px;
+    padding: 9px 8px;
   }
 
   .hud-players {
@@ -243,11 +243,13 @@ body {
   font-size: 0.78rem;
   font-weight: 600;
   color: #f6ecd9;
+  white-space: nowrap;
 }
 
 .hud-cap {
   font-size: 0.7rem;
   color: rgba(246, 236, 217, 0.72);
+  white-space: nowrap;
 }
 
 .hud-btn {
