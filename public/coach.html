@@ -8,25 +8,24 @@
   />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="apple-mobile-web-app-title" content="DK 바둑" />
+  <meta name="apple-mobile-web-app-title" content="Coach" />
   <meta name="theme-color" content="#d8ae6e" />
-  <title>DK 바둑</title>
+  <title>Coach</title>
 
   <link rel="manifest" href="manifest.json" />
   <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
-  <link rel="stylesheet" href="styles.css?v=11" />
+  <link rel="stylesheet" href="styles.css?v=12" />
 </head>
 <body>
   <main class="app" id="app">
     <div class="board-stage" id="boardStage">
       <div class="board-frame" id="boardFrame">
-        <canvas id="coachCanvas" aria-label="19줄 바둑판 (코치)"></canvas>
+        <canvas id="coachCanvas" aria-label="19줄 바둑판 (Coach)"></canvas>
       </div>
     </div>
 
-    <!-- Same minimal dual-player HUD as the main game board -->
-    <nav class="hud" id="hud" aria-label="바둑 코치 조작">
+    <nav class="hud" id="hud" aria-label="Coach">
       <div class="hud-players">
         <div class="hud-player" id="hudDad" aria-live="polite">
           <div class="hud-player-top">
@@ -50,15 +49,15 @@
           </div>
         </div>
       </div>
+
+      <div class="hud-winrate" id="hudWinrate" aria-live="polite">
+        <span class="hud-win-label" id="hudWinLabel">승률 —</span>
+        <div class="hud-win-bar">
+          <div class="hud-win-black" id="hudWinBlack" style="width: 50%"></div>
+        </div>
+      </div>
+
       <div class="hud-actions">
-        <button
-          type="button"
-          class="hud-btn active"
-          id="toggleHintsBtn"
-          aria-pressed="true"
-          aria-label="추천수 토글 (T)"
-          title="추천수 표시/숨기기 (T 키)"
-        >T</button>
         <a
           href="/"
           class="hud-btn"

@@ -27,7 +27,8 @@
   const hudMeTime = document.getElementById('hudMeTime');
   const hudMeCap = document.getElementById('hudMeCap');
   const connDot = document.getElementById('connDot');
-  const toggleHintsBtn = document.getElementById('toggleHintsBtn');
+  const hudWinLabel = document.getElementById('hudWinLabel');
+  const hudWinBlack = document.getElementById('hudWinBlack');
 
   let state = {
     status: 'idle',
@@ -43,7 +44,6 @@
   };
 
   let analysis = null;
-  let showHints = true; // Toggled with 't' key or T button
   let serverClockOffsetMs = 0;
   let ws = null;
   let wsConnected = false;
@@ -100,13 +100,6 @@
     return analysis.movesCount === state.movesCount && analysis.handicap === state.handicap;
   }
 
-  function toggleHints() {
-    showHints = !showHints;
-    toggleHintsBtn.classList.toggle('active', showHints);
-    toggleHintsBtn.setAttribute('aria-pressed', String(showHints));
-    render();
-  }
-
   function updateClockDisplay() {
     const dadSecs = Math.floor(getCurrentElapsedMs('dad') / 1000);
     const meSecs = Math.floor(getCurrentElapsedMs('me') / 1000);
@@ -129,6 +122,24 @@
     const caps = state.captures || { byBlack: 0, byWhite: 0 };
     hudDadCap.textContent = `사석 ${dadIsWhite ? caps.byWhite : caps.byBlack}`;
     hudMeCap.textContent = `사석 ${dadIsWhite ? caps.byBlack : caps.byWhite}`;
+
+    if (analysis && typeof analysis.winrateBlack === 'number') {
+      const bPct = Math.max(0, Math.min(100, analysis.winrateBlack * 100));
+      const wPct = 100 - bPct;
+      hudWinBlack.style.width = `${bPct.toFixed(1)}%`;
+      const blackShort = state.whitePlayer === 'dad' ? '철호' : '연성';
+      const whiteShort = state.whitePlayer === 'dad' ? '연성' : '철호';
+      if (Math.abs(bPct - 50) < 0.5) {
+        hudWinLabel.textContent = '50% 호각';
+      } else if (bPct > 50) {
+        hudWinLabel.textContent = `${blackShort} ${bPct.toFixed(0)}%`;
+      } else {
+        hudWinLabel.textContent = `${whiteShort} ${wPct.toFixed(0)}%`;
+      }
+    } else {
+      hudWinLabel.textContent = '승률 —';
+      hudWinBlack.style.width = '50%';
+    }
 
     connDot.classList.remove('connected', 'waiting');
     if (wsConnected) {
@@ -360,8 +371,8 @@
       }
     }
 
-    // KataGo human-like rank candidate markers (3단 / 1단 / 2급), toggled via 't' key or T button
-    if (showHints && isAnalysisFresh() && Array.isArray(analysis.topMoves)) {
+    // KataGo human-like rank candidate markers (3단 / 1단 / 2급)
+    if (isAnalysisFresh() && Array.isArray(analysis.topMoves)) {
       const grouped = new Map();
       analysis.topMoves.slice(0, 5).forEach((m, i) => {
         const pt = Number.isInteger(m.x) && Number.isInteger(m.y) ? { x: m.x, y: m.y } : parseGtpMove(m.move);
@@ -474,18 +485,6 @@
       reconnectTimer = setTimeout(connect, 3000);
     });
   }
-
-  toggleHintsBtn.addEventListener('click', toggleHints);
-
-  window.addEventListener('keydown', (e) => {
-    if (e.metaKey || e.ctrlKey || e.altKey) return;
-    const tag = (e.target?.tagName || '').toLowerCase();
-    if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
-    if (e.key === 't' || e.key === 'T') {
-      e.preventDefault();
-      toggleHints();
-    }
-  });
 
   setInterval(updateClockDisplay, 1000);
   window.addEventListener('resize', resize);

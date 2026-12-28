@@ -253,6 +253,40 @@ body {
   white-space: nowrap;
 }
 
+.hud-winrate {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: rgba(255, 244, 224, 0.06);
+  min-width: 96px;
+}
+
+.hud-win-label {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: #f6ecd9;
+  text-align: center;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-win-bar {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: #ece7dc;
+  overflow: hidden;
+}
+
+.hud-win-black {
+  height: 100%;
+  background: #1b1d1f;
+  transition: width 0.25s ease;
+}
+
 .hud-btn {
   width: 36px;
   height: 36px;
