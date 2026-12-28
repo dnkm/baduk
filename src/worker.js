@@ -668,8 +668,6 @@ export class GameRoom {
     for (const [x, y] of points) {
       board[idx(x, y)] = BLACK;
     }
-    // Human is always Black (1), AI is always White (2).
-    // In handicap games (>=2 stones), White (AI) moves first.
     const turn = points.length >= 2 ? WHITE : BLACK;
     return {
       status, // 'idle' | 'playing'
@@ -682,11 +680,11 @@ export class GameRoom {
       lastMove: null,
       moves: [],
       history: [],
-      needsReview: false,
+      ready: false,
       needsAiMove: status === 'playing' && turn === WHITE,
-      reviewBaseMoves: null,
-      lastHumanMove: null,
-      review: null,
+      needsPrecompute: status === 'playing',
+      precomputed: null, // { movesCount, candidates: [{ order, move, x, y, winrateBlack, humanPrior }] }
+      pendingEval: null, // { x, y, movesCount, status: 'pending'|'done', winrateBlack, matchOrder }
       updatedAt: Date.now(),
     };
   }
@@ -780,11 +778,11 @@ export class GameRoom {
       movesCount: st.moves.length,
       captures: this.computeLearnCaptures(st),
       canUndo: st.history.length > 0,
-      needsReview: Boolean(st.needsReview),
+      ready: Boolean(st.ready),
       needsAiMove: Boolean(st.needsAiMove),
-      reviewBaseMoves: st.reviewBaseMoves,
-      lastHumanMove: st.lastHumanMove,
-      review: st.review,
+      needsPrecompute: Boolean(st.needsPrecompute),
+      precomputed: st.precomputed || null,
+      pendingEval: st.pendingEval || null,
       updatedAt: st.updatedAt,
     };
   }
@@ -807,33 +805,55 @@ export class GameRoom {
       return json(this.getLearnPublicPayload(this.learnState));
     }
 
-    if (pathname === '/api/learn/move' && request.method === 'POST') {
+    // Request winrate evaluation of a tapped move WITHOUT committing it to the board
+    if (pathname === '/api/learn/eval' && request.method === 'POST') {
       if (st.status !== 'playing') return json({ error: 'No active game' }, 400);
-      if (st.turn !== st.humanColor) return json({ error: 'Wait for AI turn' }, 409);
+      if (!st.ready || st.turn !== st.humanColor) {
+        return json({ error: 'Not ready yet' }, 409);
+      }
 
       let body = {};
       try { body = await request.json(); } catch {}
       const x = Number(body.x);
       const y = Number(body.y);
-      const preMoves = st.moves.slice();
+      if (!inBounds(x, y) || st.board[idx(x, y)] !== EMPTY) {
+        return json({ error: 'occupied' }, 400);
+      }
 
-      const res = this.applyMoveToState(st, x, y, st.humanColor);
-      if (!res.ok) return json({ error: res.reason }, 400);
+      const cands = st.precomputed && Array.isArray(st.precomputed.candidates)
+        ? st.precomputed.candidates
+        : [];
+      const matchIdx = cands.findIndex((c) => c.x === x && c.y === y);
 
-      st.reviewBaseMoves = preMoves;
-      st.lastHumanMove = { x, y, c: st.humanColor };
-      st.needsReview = true;
-      st.needsAiMove = true;
-      st.review = null;
-
+      if (matchIdx >= 0) {
+        st.pendingEval = {
+          x,
+          y,
+          movesCount: st.moves.length,
+          status: 'done',
+          winrateBlack: typeof cands[matchIdx].winrateBlack === 'number' ? cands[matchIdx].winrateBlack : null,
+          matchOrder: matchIdx + 1,
+        };
+      } else {
+        st.pendingEval = {
+          x,
+          y,
+          movesCount: st.moves.length,
+          status: 'pending',
+          winrateBlack: null,
+          matchOrder: null,
+        };
+      }
+      st.updatedAt = Date.now();
       await this.ctx.storage.put('learnState', st);
       return json(this.getLearnPublicPayload(st));
     }
 
-    if (pathname === '/api/learn/replace' && request.method === 'POST') {
+    // Final commit of player's chosen move -> lock board until AI reply + next 1-5 precompute complete
+    if (pathname === '/api/learn/commit' && request.method === 'POST') {
       if (st.status !== 'playing') return json({ error: 'No active game' }, 400);
-      if (st.history.length === 0 || !st.lastHumanMove) {
-        return json({ error: 'Nothing to replace' }, 400);
+      if (!st.ready || st.turn !== st.humanColor) {
+        return json({ error: 'Wait for AI precompute' }, 409);
       }
 
       let body = {};
@@ -841,30 +861,14 @@ export class GameRoom {
       const x = Number(body.x);
       const y = Number(body.y);
 
-      // Revert back to right before the last human move (also strips AI's reply if present)
-      while (st.moves.length > 0 && st.history.length > 0) {
-        const last = st.moves[st.moves.length - 1];
-        const prev = st.history.pop();
-        st.board = prev.board;
-        st.turn = prev.turn;
-        st.lastMove = prev.lastMove;
-        st.moves.pop();
-        if (last.c === st.humanColor) break;
-      }
-
-      const preMoves = st.moves.slice();
       const res = this.applyMoveToState(st, x, y, st.humanColor);
-      if (!res.ok) {
-        // Reload safe persisted state on invalid replacement
-        this.learnState = await this.ctx.storage.get('learnState');
-        return json({ error: res.reason }, 400);
-      }
+      if (!res.ok) return json({ error: res.reason }, 400);
 
-      st.reviewBaseMoves = preMoves;
-      st.lastHumanMove = { x, y, c: st.humanColor };
-      st.needsReview = true;
+      st.ready = false;
       st.needsAiMove = true;
-      st.review = null;
+      st.needsPrecompute = true;
+      st.precomputed = null;
+      st.pendingEval = null;
 
       await this.ctx.storage.put('learnState', st);
       return json(this.getLearnPublicPayload(st));
@@ -873,7 +877,6 @@ export class GameRoom {
     if (pathname === '/api/learn/undo' && request.method === 'POST') {
       if (st.history.length === 0) return json(this.getLearnPublicPayload(st));
 
-      // Pop back until it is human's turn again (undo AI reply + human move)
       let popped = 0;
       while (st.history.length > 0 && popped < 2) {
         const prev = st.history.pop();
@@ -885,41 +888,39 @@ export class GameRoom {
         if (st.turn === st.humanColor) break;
       }
 
-      st.needsReview = false;
+      st.ready = false;
       st.needsAiMove = st.turn === st.aiColor;
-      st.review = null;
-      st.lastHumanMove = null;
-      st.reviewBaseMoves = null;
+      st.needsPrecompute = st.status === 'playing';
+      st.precomputed = null;
+      st.pendingEval = null;
       st.updatedAt = Date.now();
 
       await this.ctx.storage.put('learnState', st);
       return json(this.getLearnPublicPayload(st));
     }
 
-    if (pathname === '/api/learn/review' && request.method === 'POST') {
+    // Colab endpoint: either deliver evalResult for pendingEval OR deliver aiMove + precomputed 1-5 candidates together
+    if (pathname === '/api/learn/sync-ai' && request.method === 'POST') {
       let body = {};
       try { body = await request.json(); } catch {}
 
-      // Only apply if state hasn't moved on
-      if (body.review) {
-        st.review = {
-          updatedAt: Date.now(),
-          aiRank: String(body.review.aiRank || st.aiRank),
-          humanMove: body.review.humanMove || st.lastHumanMove,
-          humanMoveWinrate: typeof body.review.humanMoveWinrate === 'number' ? body.review.humanMoveWinrate : null,
-          candidates: Array.isArray(body.review.candidates)
-            ? body.review.candidates.slice(0, 5).map((c, i) => ({
-                order: Number(c.order) || i + 1,
-                move: String(c.move || ''),
-                x: Number.isInteger(c.x) ? c.x : null,
-                y: Number.isInteger(c.y) ? c.y : null,
-                winrateBlack: typeof c.winrateBlack === 'number' ? c.winrateBlack : null,
-                humanPrior: typeof c.humanPrior === 'number' ? c.humanPrior : null,
-                visits: Number(c.visits) || 0,
-              }))
-            : [],
-        };
-        st.needsReview = false;
+      if (body.evalResult && st.pendingEval && st.pendingEval.status === 'pending') {
+        const er = body.evalResult;
+        if (er.x === st.pendingEval.x && er.y === st.pendingEval.y && Number(er.movesCount) === st.moves.length) {
+          st.pendingEval = {
+            ...st.pendingEval,
+            status: 'done',
+            winrateBlack: typeof er.winrateBlack === 'number' ? er.winrateBlack : null,
+          };
+          st.updatedAt = Date.now();
+          await this.ctx.storage.put('learnState', st);
+        }
+        return json({ ok: true, state: this.getLearnPublicPayload(st) });
+      }
+
+      // Only apply aiMove + precomputed if state matches expected movesCount (prevents stale overwrites)
+      if (Number.isInteger(body.baseMovesCount) && body.baseMovesCount !== st.moves.length) {
+        return json({ ok: false, stale: true, state: this.getLearnPublicPayload(st) }, 409);
       }
 
       if (body.aiMove && st.status === 'playing' && st.turn === st.aiColor) {
@@ -929,8 +930,26 @@ export class GameRoom {
         if (applied.ok) {
           st.needsAiMove = false;
         }
-      } else if (body.clearNeedsAi) {
-        st.needsAiMove = false;
+      }
+
+      if (body.precomputed && Array.isArray(body.precomputed.candidates)) {
+        st.precomputed = {
+          updatedAt: Date.now(),
+          movesCount: st.moves.length,
+          aiRank: String(body.precomputed.aiRank || st.aiRank),
+          candidates: body.precomputed.candidates.slice(0, 5).map((c, i) => ({
+            order: Number(c.order) || i + 1,
+            move: String(c.move || ''),
+            x: Number.isInteger(c.x) ? c.x : null,
+            y: Number.isInteger(c.y) ? c.y : null,
+            winrateBlack: typeof c.winrateBlack === 'number' ? c.winrateBlack : null,
+            humanPrior: typeof c.humanPrior === 'number' ? c.humanPrior : null,
+          })),
+        };
+        st.needsPrecompute = false;
+        if (st.turn === st.humanColor) {
+          st.ready = true;
+        }
       }
 
       st.updatedAt = Date.now();

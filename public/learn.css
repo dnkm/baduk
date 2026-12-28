@@ -7,7 +7,7 @@
   --muted: #b7a28a;
   --accent: #b87c3a;
   --accent-dark: #8e5a24;
-  --danger: #d96b52;
+  --highlight: #5cd17e;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-right: env(safe-area-inset-right, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
@@ -49,7 +49,7 @@ body {
 
 @media (orientation: landscape) {
   .learn-app {
-    grid-template-columns: minmax(0, 1fr) 310px;
+    grid-template-columns: minmax(0, 1fr) 316px;
     align-items: center;
   }
 }
@@ -103,7 +103,7 @@ body {
   padding: 16px;
   display: flex;
   flex-direction: column;
-  gap: 11px;
+  gap: 12px;
   max-height: 100%;
   overflow: hidden;
 }
@@ -149,12 +149,11 @@ body {
 }
 
 .turn-card,
-.review-card,
-.cand-card {
+.compare-card {
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: 14px;
-  padding: 11px 12px;
+  padding: 12px;
 }
 
 .turn-row {
@@ -190,30 +189,22 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-.review-head,
-.cand-head {
+.compare-card {
   display: flex;
-  align-items: baseline;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.compare-head {
+  display: flex;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
 }
 
-.review-head h2,
-.cand-head h2 {
-  font-size: 0.86rem;
+.compare-head h2 {
+  font-size: 0.92rem;
   font-weight: 700;
-}
-
-.my-move-coord {
-  font-size: 0.98rem;
-  color: #f6c66d;
-}
-
-.my-move-wr {
-  font-size: 0.84rem;
-  color: var(--muted);
-  margin-top: 5px;
-  font-variant-numeric: tabular-nums;
 }
 
 .cand-tip {
@@ -225,108 +216,103 @@ body {
   border-radius: 999px;
 }
 
-.cand-card {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
+.compare-hint {
+  font-size: 0.83rem;
+  color: var(--muted);
+  line-height: 1.5;
 }
 
-.cand-list {
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  overflow-y: auto;
-}
-
-.cand-item {
-  width: 100%;
-  border: 1px solid var(--border);
-  background: rgba(255, 255, 255, 0.04);
-  border-radius: 11px;
-  padding: 8px 10px;
-  color: var(--text);
+/* Comparison chips: (1. 99%) (2. 98%) ... (66%) */
+.chip-grid {
   display: grid;
-  grid-template-columns: 26px 1fr auto;
-  align-items: center;
-  gap: 9px;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+.choice-chip {
+  appearance: none;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text);
+  border-radius: 12px;
+  padding: 10px 8px;
   cursor: pointer;
-  text-align: left;
-}
-
-.cand-item:hover {
-  background: rgba(255, 255, 255, 0.1);
-}
-
-.cand-item.lowest {
-  border-color: rgba(217, 107, 82, 0.55);
-  background: rgba(217, 107, 82, 0.11);
-}
-
-.cand-rank {
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  font-size: 0.8rem;
-  font-weight: 800;
   display: flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: center;
-  color: #19120c;
+  gap: 2px;
+  font-variant-numeric: tabular-nums;
+  transition: background 0.12s ease, border-color 0.12s ease, transform 0.1s ease;
 }
 
-.cand-rank.r1 { background: #5cd17e; }
-.cand-rank.r2 { background: #6cb4ff; }
-.cand-rank.r3 { background: #e8b04b; }
-.cand-rank.r4,
-.cand-rank.r5 { background: #c5b49f; }
-
-.cand-coord {
-  font-size: 0.94rem;
-  font-weight: 700;
+.choice-chip strong {
+  font-size: 0.95rem;
+  font-weight: 800;
 }
 
-.cand-sub {
+.choice-chip small {
   font-size: 0.72rem;
   color: var(--muted);
 }
 
-.cand-wr {
-  font-size: 0.86rem;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
+.choice-chip.user-pick {
+  border-color: rgba(246, 198, 109, 0.65);
+  background: rgba(246, 198, 109, 0.12);
 }
 
-.cand-empty {
-  font-size: 0.8rem;
-  color: var(--muted);
-  line-height: 1.5;
-  padding: 6px 2px;
+.choice-chip.selected {
+  border-color: var(--highlight);
+  background: rgba(92, 209, 126, 0.22);
+  box-shadow: 0 0 0 1px rgba(92, 209, 126, 0.45);
 }
 
-.replace-lowest-btn {
+.choice-chip.selected small {
+  color: #cdf8da;
+}
+
+.choice-chip:active {
+  transform: scale(0.97);
+}
+
+.commit-actions {
+  display: grid;
+  grid-template-columns: 1fr 1.6fr;
+  gap: 8px;
+}
+
+.cancel-sel-btn {
   appearance: none;
-  border: 1px solid rgba(217, 107, 82, 0.55);
-  border-radius: 11px;
-  background: rgba(217, 107, 82, 0.22);
-  color: #ffdcd3;
-  font-size: 0.88rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: rgba(255, 246, 228, 0.1);
+  color: var(--text);
+  font-size: 0.9rem;
   font-weight: 700;
-  padding: 10px;
+  padding: 11px;
   cursor: pointer;
 }
 
-.replace-lowest-btn:disabled {
-  opacity: 0.35;
-  cursor: default;
+.commit-btn {
+  appearance: none;
+  border: none;
+  border-radius: 12px;
+  background: var(--accent);
+  color: #fffaf0;
+  font-size: 0.94rem;
+  font-weight: 800;
+  padding: 11px;
+  cursor: pointer;
+}
+
+.commit-btn:active {
+  background: var(--accent-dark);
 }
 
 .side-footer {
   display: flex;
   justify-content: space-between;
   gap: 8px;
+  margin-top: auto;
 }
 
 .footer-link {

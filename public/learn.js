@@ -26,13 +26,16 @@
   const matchSub = document.getElementById('matchSub');
   const undoBtn = document.getElementById('undoBtn');
   const newBtn = document.getElementById('newBtn');
+  const turnStone = document.getElementById('turnStone');
   const turnStatus = document.getElementById('turnStatus');
   const capturesText = document.getElementById('capturesText');
-  const myMoveCoord = document.getElementById('myMoveCoord');
-  const myMoveWr = document.getElementById('myMoveWr');
+  const compareTitle = document.getElementById('compareTitle');
+  const compareHint = document.getElementById('compareHint');
   const candRankLabel = document.getElementById('candRankLabel');
-  const candList = document.getElementById('candList');
-  const replaceLowestBtn = document.getElementById('replaceLowestBtn');
+  const chipGrid = document.getElementById('chipGrid');
+  const commitActions = document.getElementById('commitActions');
+  const cancelSelBtn = document.getElementById('cancelSelBtn');
+  const commitBtn = document.getElementById('commitBtn');
 
   const setupOverlay = document.getElementById('setupOverlay');
   const rankGrid = document.getElementById('rankGrid');
@@ -43,7 +46,11 @@
   let state = null;
   let draftRank = 'rank_3d';
   let draftHandicap = 4;
-  let lowestCandidate = null;
+
+  // Non-committed selection state (only shown after user taps a spot)
+  let inCompareMode = false;
+  let selectedMove = null; // { x, y }
+  let tappedOriginal = null; // { x, y }
 
   let boardCssSize = 0;
   let padding = 0;
@@ -53,8 +60,7 @@
   let woodCanvas = document.createElement('canvas');
 
   let activePointerId = null;
-  let previewPos = null;
-  let pollTimer = null;
+  let dragPos = null;
 
   function xyToGtp(x, y) {
     return `${GTP_COLS[x]}${SIZE - y}`;
@@ -65,14 +71,23 @@
   }
 
   function formatPct(wr) {
-    if (typeof wr !== 'number') return '—%';
-    return `${(wr * 100).toFixed(1)}%`;
+    if (typeof wr !== 'number') return '…';
+    return `${(wr * 100).toFixed(0)}%`;
   }
 
   function triggerShake() {
     boardFrame.classList.remove('shake');
     void boardFrame.offsetWidth;
     boardFrame.classList.add('shake');
+  }
+
+  function isReadyForHuman() {
+    return Boolean(
+      state &&
+      state.status === 'playing' &&
+      state.turn === state.humanColor &&
+      state.ready
+    );
   }
 
   function buildWoodTexture(pixelSize) {
@@ -101,7 +116,7 @@
     const pane = boardFrame.parentElement.getBoundingClientRect();
     const maxSize = isLandscape
       ? Math.min(pane.width - 8, window.innerHeight - 24)
-      : Math.min(window.innerWidth - 24, window.innerHeight * 0.55);
+      : Math.min(window.innerWidth - 24, window.innerHeight * 0.54);
     boardCssSize = Math.max(250, Math.floor(maxSize));
     boardFrame.style.width = `${boardCssSize}px`;
     boardFrame.style.height = `${boardCssSize}px`;
@@ -211,31 +226,6 @@
         }
       }
 
-      // Draw candidate markers (1~5안) from last review on empty intersections
-      if (state.review && Array.isArray(state.review.candidates)) {
-        state.review.candidates.slice(0, 5).forEach((c, i) => {
-          if (!Number.isInteger(c.x) || !Number.isInteger(c.y)) return;
-          if (state.board[c.y * SIZE + c.x] !== EMPTY) return;
-          const { px, py } = gridToPixel(c.x, c.y);
-          ctx.save();
-          ctx.beginPath();
-          ctx.arc(px, py, stoneRadius * 0.78, 0, Math.PI * 2);
-          ctx.fillStyle = RANK_COLORS[i] || '#c5b49f';
-          ctx.globalAlpha = 0.85;
-          ctx.fill();
-          ctx.lineWidth = 1.6;
-          ctx.strokeStyle = '#1e1610';
-          ctx.stroke();
-          ctx.globalAlpha = 1;
-          ctx.fillStyle = '#19120c';
-          ctx.font = `800 ${Math.max(9, stoneRadius * 0.82)}px sans-serif`;
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(String(i + 1), px, py + 0.5);
-          ctx.restore();
-        });
-      }
-
       if (state.lastMove) {
         const v = state.board[state.lastMove.y * SIZE + state.lastMove.x];
         if (v !== EMPTY) {
@@ -246,13 +236,67 @@
           ctx.fill();
         }
       }
+
+      // Show 1~5 candidates ONLY after the user taps a move (compare mode)
+      if (inCompareMode && state.precomputed && Array.isArray(state.precomputed.candidates)) {
+        state.precomputed.candidates.slice(0, 5).forEach((c, i) => {
+          if (!Number.isInteger(c.x) || !Number.isInteger(c.y)) return;
+          if (state.board[c.y * SIZE + c.x] !== EMPTY) return;
+          const isSelected = selectedMove && selectedMove.x === c.x && selectedMove.y === c.y;
+          const { px, py } = gridToPixel(c.x, c.y);
+
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(px, py, stoneRadius * (isSelected ? 0.96 : 0.84), 0, Math.PI * 2);
+          ctx.fillStyle = RANK_COLORS[i] || '#c5b49f';
+          ctx.globalAlpha = isSelected ? 0.96 : 0.82;
+          ctx.fill();
+          ctx.lineWidth = isSelected ? 3 : 1.6;
+          ctx.strokeStyle = isSelected ? '#ffffff' : '#1e1610';
+          ctx.stroke();
+
+          ctx.globalAlpha = 1;
+          ctx.fillStyle = '#19120c';
+          ctx.font = `800 ${Math.max(9, stoneRadius * 0.85)}px sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(String(i + 1), px, py + 0.5);
+          ctx.restore();
+        });
+      }
+
+      // Draw translucent black ghost stone at currently selected move if not one of 1-5 markers
+      if (inCompareMode && selectedMove && state.board[selectedMove.y * SIZE + selectedMove.x] === EMPTY) {
+        const cands = state.precomputed?.candidates || [];
+        const isCand = cands.some((c) => c.x === selectedMove.x && c.y === selectedMove.y);
+        if (!isCand) {
+          const { px, py } = gridToPixel(selectedMove.x, selectedMove.y);
+          drawStone(px, py, BLACK, 0.55);
+          ctx.save();
+          ctx.strokeStyle = '#f6c66d';
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.arc(px, py, stoneRadius * 0.95, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
     }
 
-    if (previewPos && state && state.status === 'playing' && state.turn === state.humanColor) {
-      if (state.board[previewPos.y * SIZE + previewPos.x] === EMPTY) {
-        const { px, py } = gridToPixel(previewPos.x, previewPos.y);
-        drawStone(px, py, BLACK, 0.5);
-      }
+    // Active drag crosshair while pressing
+    if (dragPos && isReadyForHuman() && state.board[dragPos.y * SIZE + dragPos.x] === EMPTY) {
+      const { px, py } = gridToPixel(dragPos.x, dragPos.y);
+      ctx.save();
+      ctx.strokeStyle = 'rgba(217, 72, 43, 0.5)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(lineStart, py);
+      ctx.lineTo(lineEnd, py);
+      ctx.moveTo(px, lineStart);
+      ctx.lineTo(px, lineEnd);
+      ctx.stroke();
+      ctx.restore();
+      drawStone(px, py, BLACK, 0.48);
     }
 
     ctx.restore();
@@ -271,104 +315,155 @@
     capturesText.textContent = `흑 ${caps.byBlack} · 백 ${caps.byWhite}`;
 
     if (state.status !== 'playing') {
+      turnStone.className = 'mini-stone black';
       turnStatus.textContent = '대기 중';
-    } else if (state.turn === state.humanColor) {
-      turnStatus.textContent = '내 차례 (흑)';
+    } else if (!state.ready || state.turn !== state.humanColor) {
+      turnStone.className = 'mini-stone white';
+      turnStatus.textContent = 'AI 응수 · 1~5안 계산 중…';
+    } else if (inCompareMode) {
+      turnStone.className = 'mini-stone black';
+      turnStatus.textContent = '비교 중 (확정 전)';
     } else {
-      turnStatus.textContent = 'AI 생각 중… (백)';
+      turnStone.className = 'mini-stone black';
+      turnStatus.textContent = '내 차례 (준비 완료)';
     }
 
-    // My last move review
-    if (state.lastHumanMove) {
-      myMoveCoord.textContent = xyToGtp(state.lastHumanMove.x, state.lastHumanMove.y);
-      if (state.needsReview) {
-        myMoveWr.textContent = '승률 & 1~5안 계산 중…';
-      } else if (state.review && typeof state.review.humanMoveWinrate === 'number') {
-        myMoveWr.textContent = `내 수 승률: 흑 ${formatPct(state.review.humanMoveWinrate)}`;
-      } else {
-        myMoveWr.textContent = 'Colab 노트북 실행 시 승률 표시';
-      }
-    } else {
-      myMoveCoord.textContent = '—';
-      myMoveWr.textContent = '착수하면 승률(%)과 1~5안이 표시됩니다.';
-    }
-
-    // Candidate list (1~5안)
-    candList.innerHTML = '';
-    lowestCandidate = null;
-    const cands = state.review && Array.isArray(state.review.candidates) ? state.review.candidates : [];
-
-    if (cands.length === 0) {
-      candList.innerHTML = `<li class="cand-empty">${state.needsReview ? 'Colab KataGo가 1~5안을 계산하는 중입니다…' : '착수하면 AI의 1~5안 후보수와 각 승률(%)이 표시됩니다.'}</li>`;
-      replaceLowestBtn.disabled = true;
+    if (!inCompareMode) {
+      compareTitle.textContent = isReadyForHuman() ? '원하는 자리를 눌러보세요' : '계산 대기 중…';
+      compareHint.classList.remove('hidden');
+      compareHint.textContent = isReadyForHuman()
+        ? '교차점을 누르면 돌을 바로 놓지 않고 1~5안과 내 수의 %를 먼저 보여줍니다.'
+        : 'AI 대응수와 다음 1~5안 계산이 끝나면 그때 백돌이 놓입니다.';
+      chipGrid.classList.add('hidden');
+      commitActions.classList.add('hidden');
       return;
     }
 
-    // Find lowest winrateBlack candidate (excluding exact same move if others exist)
-    const withWr = cands.filter((c) => typeof c.winrateBlack === 'number' && Number.isInteger(c.x) && Number.isInteger(c.y));
-    if (withWr.length > 0) {
-      lowestCandidate = withWr.reduce((min, cur) => (cur.winrateBlack < min.winrateBlack ? cur : min), withWr[0]);
-    } else {
-      const valid = cands.filter((c) => Number.isInteger(c.x) && Number.isInteger(c.y));
-      lowestCandidate = valid.length > 0 ? valid[valid.length - 1] : null;
-    }
+    // Compare mode: (1. 99%) (2. 98%) (3. 97%) (4. 95%) (5. 90%) (66%)
+    compareTitle.textContent = '1~5안 vs 내 수 비교';
+    compareHint.classList.add('hidden');
+    chipGrid.classList.remove('hidden');
+    commitActions.classList.remove('hidden');
+    chipGrid.innerHTML = '';
 
+    const cands = state.precomputed?.candidates || [];
+    const pe = state.pendingEval;
+
+    // 1~5안 chips
     cands.slice(0, 5).forEach((c, i) => {
-      const isLowest = lowestCandidate && c.x === lowestCandidate.x && c.y === lowestCandidate.y;
-      const li = document.createElement('li');
       const btn = document.createElement('button');
+      const isSelected = selectedMove && selectedMove.x === c.x && selectedMove.y === c.y;
+      const isUserPick = tappedOriginal && tappedOriginal.x === c.x && tappedOriginal.y === c.y;
       btn.type = 'button';
-      btn.className = `cand-item${isLowest ? ' lowest' : ''}`;
-
-      const rank = document.createElement('span');
-      rank.className = `cand-rank r${i + 1}`;
-      rank.textContent = String(i + 1);
-
-      const mid = document.createElement('div');
-      const coord = document.createElement('div');
-      coord.className = 'cand-coord';
-      coord.textContent = `${i + 1}안 · ${c.move || '—'}`;
-      const sub = document.createElement('div');
-      sub.className = 'cand-sub';
-      sub.textContent = isLowest ? '가장 낮은 % · 클릭해 교체' : '클릭하면 내 수를 이 수로 교체';
-      mid.append(coord, sub);
-
-      const wr = document.createElement('div');
-      wr.className = 'cand-wr';
-      wr.textContent = typeof c.winrateBlack === 'number'
-        ? formatPct(c.winrateBlack)
-        : (typeof c.humanPrior === 'number' ? `${(c.humanPrior * 100).toFixed(0)}%` : '—');
-
-      btn.append(rank, mid, wr);
+      btn.className = `choice-chip${isUserPick ? ' user-pick' : ''}${isSelected ? ' selected' : ''}`;
+      btn.innerHTML = `<strong>${i + 1}. ${formatPct(c.winrateBlack)}</strong><small>${c.move}${isUserPick ? ' · 내 수' : ''}</small>`;
       btn.addEventListener('click', () => {
-        if (Number.isInteger(c.x) && Number.isInteger(c.y)) {
-          replaceLastMove(c.x, c.y);
-        }
+        selectedMove = { x: c.x, y: c.y };
+        renderPanel();
+        render();
       });
-
-      li.appendChild(btn);
-      candList.appendChild(li);
+      chipGrid.appendChild(btn);
     });
 
-    replaceLowestBtn.disabled = !lowestCandidate || !state.lastHumanMove;
-    if (lowestCandidate) {
-      replaceLowestBtn.textContent = `가장 % 낮은 수로 교체 (${lowestCandidate.move})`;
-    } else {
-      replaceLowestBtn.textContent = '가장 % 낮은 수로 교체';
+    // Separate user's tapped chip if NOT one of the 1~5 candidates
+    if (tappedOriginal) {
+      const matched = cands.some((c) => c.x === tappedOriginal.x && c.y === tappedOriginal.y);
+      if (!matched) {
+        const isSelected = selectedMove && selectedMove.x === tappedOriginal.x && selectedMove.y === tappedOriginal.y;
+        const wrText = pe && pe.x === tappedOriginal.x && pe.y === tappedOriginal.y && pe.status === 'done'
+          ? formatPct(pe.winrateBlack)
+          : '…';
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `choice-chip user-pick${isSelected ? ' selected' : ''}`;
+        btn.innerHTML = `<strong>${wrText}</strong><small>${xyToGtp(tappedOriginal.x, tappedOriginal.y)} · 내 수</small>`;
+        btn.addEventListener('click', () => {
+          selectedMove = { x: tappedOriginal.x, y: tappedOriginal.y };
+          renderPanel();
+          render();
+        });
+        chipGrid.appendChild(btn);
+      }
     }
+
+    commitBtn.textContent = selectedMove
+      ? `확정 (${xyToGtp(selectedMove.x, selectedMove.y)})`
+      : '확정 (착수)';
   }
 
   async function fetchState() {
     try {
       const res = await fetch('/api/learn/state', { cache: 'no-store' });
       if (!res.ok) return;
-      state = await res.json();
+      const next = await res.json();
+      const prevMoves = state ? state.movesCount : -1;
+      state = next;
+
+      // Reset compare mode if board changed (e.g. AI replied or new game)
+      if (prevMoves !== -1 && next.movesCount !== prevMoves) {
+        inCompareMode = false;
+        selectedMove = null;
+        tappedOriginal = null;
+      }
+
       if (state.status === 'idle' && setupOverlay.classList.contains('hidden')) {
         showSetup(false);
       }
+
       renderPanel();
       render();
     } catch {}
+  }
+
+  async function requestMoveEval(x, y) {
+    if (!isReadyForHuman()) {
+      triggerShake();
+      return;
+    }
+    if (state.board[y * SIZE + x] !== EMPTY) {
+      triggerShake();
+      return;
+    }
+
+    tappedOriginal = { x, y };
+    selectedMove = { x, y };
+    inCompareMode = true;
+    renderPanel();
+    render();
+
+    const res = await fetch('/api/learn/eval', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ x, y }),
+    });
+    if (res.ok) {
+      state = await res.json();
+      renderPanel();
+      render();
+    }
+  }
+
+  async function commitSelectedMove() {
+    if (!selectedMove || !isReadyForHuman()) {
+      triggerShake();
+      return;
+    }
+    const { x, y } = selectedMove;
+    const res = await fetch('/api/learn/commit', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ x, y }),
+    });
+    if (!res.ok) {
+      triggerShake();
+      return;
+    }
+    state = await res.json();
+    inCompareMode = false;
+    selectedMove = null;
+    tappedOriginal = null;
+    renderPanel();
+    render();
   }
 
   async function startNewGame() {
@@ -379,50 +474,22 @@
     });
     if (res.ok) {
       state = await res.json();
+      inCompareMode = false;
+      selectedMove = null;
+      tappedOriginal = null;
       setupOverlay.classList.add('hidden');
       renderPanel();
       render();
     }
   }
 
-  async function placeMove(x, y) {
-    if (!state || state.status !== 'playing' || state.turn !== state.humanColor) {
-      triggerShake();
-      return;
-    }
-    const res = await fetch('/api/learn/move', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ x, y }),
-    });
-    if (!res.ok) {
-      triggerShake();
-      return;
-    }
-    state = await res.json();
-    renderPanel();
-    render();
-  }
-
-  async function replaceLastMove(x, y) {
-    const res = await fetch('/api/learn/replace', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ x, y }),
-    });
-    if (!res.ok) {
-      triggerShake();
-      return;
-    }
-    state = await res.json();
-    renderPanel();
-    render();
-  }
-
   async function undoMove() {
     const res = await fetch('/api/learn/undo', { method: 'POST' });
     if (res.ok) {
       state = await res.json();
+      inCompareMode = false;
+      selectedMove = null;
+      tappedOriginal = null;
       renderPanel();
       render();
     }
@@ -443,22 +510,22 @@
     setupOverlay.classList.remove('hidden');
   }
 
-  // Events
+  // Pointer events: tap selects move to compare (NO commit until user presses 확정)
   canvas.addEventListener('pointerdown', (e) => {
     if (!setupOverlay.classList.contains('hidden')) return;
-    if (!state || state.status !== 'playing' || state.turn !== state.humanColor) {
+    if (!isReadyForHuman()) {
       triggerShake();
       return;
     }
     activePointerId = e.pointerId;
     canvas.setPointerCapture(e.pointerId);
-    previewPos = pixelToGrid(e.clientX, e.clientY);
+    dragPos = pixelToGrid(e.clientX, e.clientY);
     render();
   });
 
   canvas.addEventListener('pointermove', (e) => {
     if (activePointerId !== e.pointerId) return;
-    previewPos = pixelToGrid(e.clientX, e.clientY);
+    dragPos = pixelToGrid(e.clientX, e.clientY);
     render();
   });
 
@@ -466,9 +533,9 @@
     if (activePointerId !== e.pointerId) return;
     const pos = pixelToGrid(e.clientX, e.clientY);
     activePointerId = null;
-    previewPos = null;
+    dragPos = null;
     if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
-    if (pos) placeMove(pos.x, pos.y);
+    if (pos) requestMoveEval(pos.x, pos.y);
     render();
   });
 
@@ -490,16 +557,21 @@
   resumeBtn.addEventListener('click', () => setupOverlay.classList.add('hidden'));
   newBtn.addEventListener('click', () => showSetup(state && state.status === 'playing'));
   undoBtn.addEventListener('click', undoMove);
-  replaceLowestBtn.addEventListener('click', () => {
-    if (lowestCandidate && Number.isInteger(lowestCandidate.x) && Number.isInteger(lowestCandidate.y)) {
-      replaceLastMove(lowestCandidate.x, lowestCandidate.y);
-    }
+
+  cancelSelBtn.addEventListener('click', () => {
+    inCompareMode = false;
+    selectedMove = null;
+    tappedOriginal = null;
+    renderPanel();
+    render();
   });
+
+  commitBtn.addEventListener('click', commitSelectedMove);
 
   window.addEventListener('resize', resize);
   resize();
   fetchState().then(() => {
     if (!state || state.status === 'idle') showSetup(false);
   });
-  pollTimer = setInterval(fetchState, 1500);
+  setInterval(fetchState, 900);
 })();

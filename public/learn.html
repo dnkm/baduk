@@ -13,7 +13,7 @@
   <title>Learn</title>
 
   <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
-  <link rel="stylesheet" href="learn.css?v=1" />
+  <link rel="stylesheet" href="learn.css?v=2" />
 </head>
 <body>
   <main class="learn-app">
@@ -37,31 +37,29 @@
 
       <section class="turn-card">
         <div class="turn-row">
-          <span class="mini-stone black"></span>
-          <span class="turn-label" id="turnStatus">내 차례 (흑)</span>
+          <span class="mini-stone black" id="turnStone"></span>
+          <span class="turn-label" id="turnStatus">준비 중…</span>
           <span class="cap-text" id="capturesText">흑 0 · 백 0</span>
         </div>
       </section>
 
-      <section class="review-card">
-        <div class="review-head">
-          <h2>내 방금 수</h2>
-          <strong class="my-move-coord" id="myMoveCoord">—</strong>
-        </div>
-        <div class="my-move-wr" id="myMoveWr">착수하면 승률(%)과 1~5안이 표시됩니다.</div>
-      </section>
-
-      <section class="cand-card">
-        <div class="cand-head">
-          <h2>AI 후보수 (1~5안)</h2>
+      <section class="compare-card" id="compareCard">
+        <div class="compare-head">
+          <h2 id="compareTitle">수를 골라보세요</h2>
           <span class="cand-tip" id="candRankLabel">3단</span>
         </div>
-        <ul class="cand-list" id="candList">
-          <li class="cand-empty">Colab 노트북이 켜져 있으면 내가 둘 때마다 1~5안 승률과 AI 응수가 자동으로 옵니다.</li>
-        </ul>
-        <button type="button" class="replace-lowest-btn" id="replaceLowestBtn" disabled>
-          가장 % 낮은 수로 교체
-        </button>
+
+        <p class="compare-hint" id="compareHint">
+          미리 계산이 끝나면 바둑판에 원하는 자리를 눌러보세요. (누르면 바로 놓이지 않고 %만 먼저 보여줍니다.)
+        </p>
+
+        <!-- Clean comparison chips: (1. 99%) (2. 98%) (3. 97%) (4. 95%) (5. 90%) (66%) -->
+        <div class="chip-grid hidden" id="chipGrid"></div>
+
+        <div class="commit-actions hidden" id="commitActions">
+          <button type="button" class="cancel-sel-btn" id="cancelSelBtn">취소</button>
+          <button type="button" class="commit-btn" id="commitBtn">확정 (착수)</button>
+        </div>
       </section>
 
       <footer class="side-footer">
@@ -106,6 +104,6 @@
     </div>
   </main>
 
-  <script src="learn.js?v=1"></script>
+  <script src="learn.js?v=2"></script>
 </body>
 </html>
