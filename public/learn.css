@@ -276,7 +276,7 @@ body {
 
 .commit-actions {
   display: grid;
-  grid-template-columns: 1fr 1.6fr;
+  grid-template-columns: 1fr;
   gap: 8px;
 }
 

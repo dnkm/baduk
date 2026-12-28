@@ -35,7 +35,6 @@
   const chipGrid = document.getElementById('chipGrid');
   const commitActions = document.getElementById('commitActions');
   const cancelSelBtn = document.getElementById('cancelSelBtn');
-  const commitBtn = document.getElementById('commitBtn');
 
   const setupOverlay = document.getElementById('setupOverlay');
   const rankGrid = document.getElementById('rankGrid');
@@ -322,7 +321,7 @@
       turnStatus.textContent = 'AI 응수 · 1~5안 계산 중…';
     } else if (inCompareMode) {
       turnStone.className = 'mini-stone black';
-      turnStatus.textContent = '비교 중 (확정 전)';
+      turnStatus.textContent = '돌을 눌러 바로 착수';
     } else {
       turnStone.className = 'mini-stone black';
       turnStatus.textContent = '내 차례 (준비 완료)';
@@ -340,7 +339,7 @@
     }
 
     // Compare mode: (1. +4.2집 / 99%) ... (내 수 -0.3집 / -4.5집 손해)
-    compareTitle.textContent = '1~5안 vs 내 수 비교';
+    compareTitle.textContent = '1~5안 vs 내 수 (누르면 바로 착수)';
     compareHint.classList.add('hidden');
     chipGrid.classList.remove('hidden');
     commitActions.classList.remove('hidden');
@@ -383,9 +382,7 @@
       btn.className = `choice-chip${isUserPick ? ' user-pick' : ''}${isSelected ? ' selected' : ''}`;
       btn.innerHTML = `<strong>${topLine}</strong><small>${subParts.join(' · ')}</small>`;
       btn.addEventListener('click', () => {
-        selectedMove = { x: c.x, y: c.y };
-        renderPanel();
-        render();
+        commitMove(c.x, c.y);
       });
       chipGrid.appendChild(btn);
     });
@@ -413,17 +410,11 @@
         btn.className = `choice-chip user-pick${isSelected ? ' selected' : ''}`;
         btn.innerHTML = `<strong>${topLine}</strong><small>${subParts.join(' · ')}</small>`;
         btn.addEventListener('click', () => {
-          selectedMove = { x: tappedOriginal.x, y: tappedOriginal.y };
-          renderPanel();
-          render();
+          commitMove(tappedOriginal.x, tappedOriginal.y);
         });
         chipGrid.appendChild(btn);
       }
     }
-
-    commitBtn.textContent = selectedMove
-      ? `확정 (${xyToGtp(selectedMove.x, selectedMove.y)})`
-      : '확정 (착수)';
   }
 
   async function fetchState() {
@@ -478,12 +469,15 @@
     }
   }
 
-  async function commitSelectedMove() {
-    if (!selectedMove || !isReadyForHuman()) {
+  async function commitMove(x, y) {
+    if (!isReadyForHuman()) {
       triggerShake();
       return;
     }
-    const { x, y } = selectedMove;
+    if (!Number.isInteger(x) || !Number.isInteger(y) || state.board[y * SIZE + x] !== EMPTY) {
+      triggerShake();
+      return;
+    }
     const res = await fetch('/api/learn/commit', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -545,7 +539,7 @@
     setupOverlay.classList.remove('hidden');
   }
 
-  // Pointer events: tap selects move to compare (NO commit until user presses 확정)
+  // Pointer events: first tap opens compare mode; tapping any stone in compare mode commits immediately
   canvas.addEventListener('pointerdown', (e) => {
     if (!setupOverlay.classList.contains('hidden')) return;
     if (!isReadyForHuman()) {
@@ -570,7 +564,13 @@
     activePointerId = null;
     dragPos = null;
     if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
-    if (pos) requestMoveEval(pos.x, pos.y);
+    if (pos) {
+      if (inCompareMode) {
+        commitMove(pos.x, pos.y);
+      } else {
+        requestMoveEval(pos.x, pos.y);
+      }
+    }
     render();
   });
 
@@ -600,8 +600,6 @@
     renderPanel();
     render();
   });
-
-  commitBtn.addEventListener('click', commitSelectedMove);
 
   window.addEventListener('resize', resize);
   resize();
