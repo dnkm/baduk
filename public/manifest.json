@@ -1,6 +1,6 @@
 {
-  "name": "바둑",
-  "short_name": "바둑",
+  "name": "DK 바둑",
+  "short_name": "DK 바둑",
   "description": "둘이 마주보고 두는 미니멀 바둑판",
   "start_url": "./",
   "scope": "./",

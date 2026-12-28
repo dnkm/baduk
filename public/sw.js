@@ -1,4 +1,4 @@
-const CACHE_NAME = 'baduk-v11';
+const CACHE_NAME = 'baduk-v12';
 const ASSETS = [
   './',
   './index.html',
