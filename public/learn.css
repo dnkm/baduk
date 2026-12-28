@@ -25,14 +25,23 @@
 
 html,
 body {
+  position: fixed;
+  inset: 0;
   width: 100%;
   height: 100%;
   background: var(--bg);
   color: var(--text);
   font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Pretendard", "Noto Sans KR", sans-serif;
   overflow: hidden;
+  overscroll-behavior: none;
   user-select: none;
   -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+button,
+.footer-link {
+  touch-action: manipulation;
 }
 
 .learn-app {
@@ -40,6 +49,8 @@ body {
   height: 100dvh;
   display: grid;
   gap: 14px;
+  overflow: hidden;
+  overscroll-behavior: none;
   padding:
     calc(var(--safe-top) + 10px)
     calc(var(--safe-right) + 10px)
@@ -56,8 +67,8 @@ body {
 
 @media (orientation: portrait) {
   .learn-app {
-    grid-template-rows: auto 1fr;
-    overflow-y: auto;
+    grid-template-rows: auto minmax(0, 1fr);
+    overflow: hidden;
   }
 }
 
@@ -67,6 +78,8 @@ body {
   justify-content: center;
   width: 100%;
   height: 100%;
+  touch-action: none;
+  -webkit-touch-callout: none;
 }
 
 .board-frame {
@@ -75,6 +88,9 @@ body {
   box-shadow: 0 22px 60px rgba(0, 0, 0, 0.55);
   overflow: hidden;
   touch-action: none;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .board-frame.shake {
@@ -93,6 +109,9 @@ body {
   width: 100%;
   height: 100%;
   touch-action: none;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
   cursor: pointer;
 }
 
@@ -105,7 +124,9 @@ body {
   flex-direction: column;
   gap: 12px;
   max-height: 100%;
-  overflow: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
 }
 
 .side-header {

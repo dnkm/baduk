@@ -539,15 +539,23 @@
     setupOverlay.classList.remove('hidden');
   }
 
+  // Prevent iOS Safari scroll/bounce on the board canvas
+  canvas.addEventListener('touchmove', (e) => {
+    e.preventDefault();
+  }, { passive: false });
+
   // Pointer events: first tap opens compare mode; tapping any stone in compare mode commits immediately
   canvas.addEventListener('pointerdown', (e) => {
     if (!setupOverlay.classList.contains('hidden')) return;
+    e.preventDefault();
     if (!isReadyForHuman()) {
       triggerShake();
       return;
     }
     activePointerId = e.pointerId;
-    canvas.setPointerCapture(e.pointerId);
+    try {
+      canvas.setPointerCapture(e.pointerId);
+    } catch {}
     dragPos = pixelToGrid(e.clientX, e.clientY);
     render();
   });
@@ -563,7 +571,9 @@
     const pos = pixelToGrid(e.clientX, e.clientY);
     activePointerId = null;
     dragPos = null;
-    if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
+    try {
+      if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
+    } catch {}
     if (pos) {
       if (inCompareMode) {
         commitMove(pos.x, pos.y);
@@ -571,6 +581,16 @@
         requestMoveEval(pos.x, pos.y);
       }
     }
+    render();
+  });
+
+  canvas.addEventListener('pointercancel', (e) => {
+    if (activePointerId !== e.pointerId) return;
+    activePointerId = null;
+    dragPos = null;
+    try {
+      if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
+    } catch {}
     render();
   });
 
