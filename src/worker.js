@@ -836,6 +836,7 @@ export class GameRoom {
           movesCount: st.moves.length,
           status: 'done',
           winrateBlack: typeof cands[matchIdx].winrateBlack === 'number' ? cands[matchIdx].winrateBlack : null,
+          scoreLeadBlack: typeof cands[matchIdx].scoreLeadBlack === 'number' ? cands[matchIdx].scoreLeadBlack : null,
           matchOrder: matchIdx + 1,
         };
       } else {
@@ -845,6 +846,7 @@ export class GameRoom {
           movesCount: st.moves.length,
           status: 'pending',
           winrateBlack: null,
+          scoreLeadBlack: null,
           matchOrder: null,
         };
       }
@@ -915,6 +917,7 @@ export class GameRoom {
             ...st.pendingEval,
             status: 'done',
             winrateBlack: typeof er.winrateBlack === 'number' ? er.winrateBlack : null,
+            scoreLeadBlack: typeof er.scoreLeadBlack === 'number' ? er.scoreLeadBlack : null,
           };
           st.updatedAt = Date.now();
           await this.ctx.storage.put('learnState', st);
@@ -947,6 +950,7 @@ export class GameRoom {
             x: Number.isInteger(c.x) ? c.x : null,
             y: Number.isInteger(c.y) ? c.y : null,
             winrateBlack: typeof c.winrateBlack === 'number' ? c.winrateBlack : null,
+            scoreLeadBlack: typeof c.scoreLeadBlack === 'number' ? c.scoreLeadBlack : null,
             humanPrior: typeof c.humanPrior === 'number' ? c.humanPrior : null,
           })),
         };

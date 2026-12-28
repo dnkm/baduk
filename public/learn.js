@@ -339,7 +339,7 @@
       return;
     }
 
-    // Compare mode: (1. 99%) (2. 98%) (3. 97%) (4. 95%) (5. 90%) (66%)
+    // Compare mode: (1. +4.2집 / 99%) ... (내 수 -0.3집 / -4.5집 손해)
     compareTitle.textContent = '1~5안 vs 내 수 비교';
     compareHint.classList.add('hidden');
     chipGrid.classList.remove('hidden');
@@ -349,14 +349,39 @@
     const cands = state.precomputed?.candidates || [];
     const pe = state.pendingEval;
 
+    const scores = cands.map((c) => c.scoreLeadBlack).filter((v) => typeof v === 'number');
+    const bestScore = scores.length > 0 ? Math.max(...scores) : null;
+
+    function fmtScore(sl) {
+      if (typeof sl !== 'number') return '…';
+      return `${sl >= 0 ? '+' : ''}${sl.toFixed(1)}집`;
+    }
+
+    function fmtLoss(sl) {
+      if (typeof sl !== 'number' || typeof bestScore !== 'number') return '';
+      const diff = sl - bestScore;
+      if (diff >= -0.05) return '';
+      return `${diff.toFixed(1)}집`;
+    }
+
     // 1~5안 chips
     cands.slice(0, 5).forEach((c, i) => {
       const btn = document.createElement('button');
       const isSelected = selectedMove && selectedMove.x === c.x && selectedMove.y === c.y;
       const isUserPick = tappedOriginal && tappedOriginal.x === c.x && tappedOriginal.y === c.y;
+      const hasScore = typeof c.scoreLeadBlack === 'number';
+      const loss = fmtLoss(c.scoreLeadBlack);
+      const topLine = hasScore
+        ? `${i + 1}. ${fmtScore(c.scoreLeadBlack)}`
+        : `${i + 1}. ${formatPct(c.winrateBlack)}`;
+      const subParts = [c.move];
+      if (hasScore && typeof c.winrateBlack === 'number') subParts.push(formatPct(c.winrateBlack));
+      if (loss) subParts.push(loss);
+      if (isUserPick) subParts.push('내 수');
+
       btn.type = 'button';
       btn.className = `choice-chip${isUserPick ? ' user-pick' : ''}${isSelected ? ' selected' : ''}`;
-      btn.innerHTML = `<strong>${i + 1}. ${formatPct(c.winrateBlack)}</strong><small>${c.move}${isUserPick ? ' · 내 수' : ''}</small>`;
+      btn.innerHTML = `<strong>${topLine}</strong><small>${subParts.join(' · ')}</small>`;
       btn.addEventListener('click', () => {
         selectedMove = { x: c.x, y: c.y };
         renderPanel();
@@ -370,13 +395,23 @@
       const matched = cands.some((c) => c.x === tappedOriginal.x && c.y === tappedOriginal.y);
       if (!matched) {
         const isSelected = selectedMove && selectedMove.x === tappedOriginal.x && selectedMove.y === tappedOriginal.y;
-        const wrText = pe && pe.x === tappedOriginal.x && pe.y === tappedOriginal.y && pe.status === 'done'
-          ? formatPct(pe.winrateBlack)
+        const done = pe && pe.x === tappedOriginal.x && pe.y === tappedOriginal.y && pe.status === 'done';
+        const hasScore = done && typeof pe.scoreLeadBlack === 'number';
+        const topLine = done
+          ? (hasScore ? fmtScore(pe.scoreLeadBlack) : formatPct(pe.winrateBlack))
           : '…';
+        const subParts = [xyToGtp(tappedOriginal.x, tappedOriginal.y)];
+        if (done && hasScore && typeof pe.winrateBlack === 'number') subParts.push(formatPct(pe.winrateBlack));
+        if (done && hasScore) {
+          const loss = fmtLoss(pe.scoreLeadBlack);
+          if (loss) subParts.push(loss);
+        }
+        subParts.push('내 수');
+
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = `choice-chip user-pick${isSelected ? ' selected' : ''}`;
-        btn.innerHTML = `<strong>${wrText}</strong><small>${xyToGtp(tappedOriginal.x, tappedOriginal.y)} · 내 수</small>`;
+        btn.innerHTML = `<strong>${topLine}</strong><small>${subParts.join(' · ')}</small>`;
         btn.addEventListener('click', () => {
           selectedMove = { x: tappedOriginal.x, y: tappedOriginal.y };
           renderPanel();
