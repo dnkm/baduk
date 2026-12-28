@@ -344,9 +344,12 @@ export class GameRoom {
         const topMoves = Array.isArray(body.topMoves)
           ? body.topMoves.slice(0, 5).map((m, i) => ({
               order: Number(m.order) || i + 1,
+              label: m.label ? String(m.label).slice(0, 12) : '',
+              shortLabel: m.shortLabel ? String(m.shortLabel).slice(0, 8) : '',
               move: String(m.move || ''),
               x: Number.isInteger(m.x) ? m.x : null,
               y: Number.isInteger(m.y) ? m.y : null,
+              humanPrior: typeof m.humanPrior === 'number' ? m.humanPrior : null,
               winrateBlack: typeof m.winrateBlack === 'number' ? m.winrateBlack : null,
               scoreLeadBlack: typeof m.scoreLeadBlack === 'number' ? m.scoreLeadBlack : null,
               visits: Number(m.visits) || 0,

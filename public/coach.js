@@ -360,18 +360,34 @@
       }
     }
 
-    // KataGo candidate move markers (toggled via 't' key or T button)
+    // KataGo human-like rank candidate markers (3단 / 1단 / 2급), toggled via 't' key or T button
     if (showHints && isAnalysisFresh() && Array.isArray(analysis.topMoves)) {
+      const grouped = new Map();
       analysis.topMoves.slice(0, 5).forEach((m, i) => {
         const pt = Number.isInteger(m.x) && Number.isInteger(m.y) ? { x: m.x, y: m.y } : parseGtpMove(m.move);
         if (!pt) return;
-        const { px, py } = gridToPixel(pt.x, pt.y);
-        const color = RANK_COLORS[i] || '#c5b49f';
+        const key = `${pt.x},${pt.y}`;
+        if (!grouped.has(key)) {
+          grouped.set(key, { x: pt.x, y: pt.y, items: [], firstIndex: i });
+        }
+        grouped.get(key).items.push(m);
+      });
+
+      for (const g of grouped.values()) {
+        const { px, py } = gridToPixel(g.x, g.y);
+        const color = RANK_COLORS[g.firstIndex] || '#c5b49f';
+        const labels = g.items
+          .map((m, idx) => m.label || m.shortLabel || String(g.firstIndex + idx + 1))
+          .filter(Boolean);
+        const text = labels.length === 1
+          ? labels[0]
+          : labels.map((l) => l.replace(/단|급/g, '')).join('·');
+
         ctx.save();
         ctx.beginPath();
-        ctx.arc(px, py, stoneRadius * 0.88, 0, Math.PI * 2);
+        ctx.arc(px, py, stoneRadius * 0.92, 0, Math.PI * 2);
         ctx.fillStyle = color;
-        ctx.globalAlpha = i === 0 ? 0.92 : 0.78;
+        ctx.globalAlpha = 0.9;
         ctx.fill();
         ctx.lineWidth = 2;
         ctx.strokeStyle = '#1e1610';
@@ -379,12 +395,17 @@
 
         ctx.globalAlpha = 1;
         ctx.fillStyle = '#19120c';
-        ctx.font = `800 ${Math.max(10, stoneRadius * 0.95)}px sans-serif`;
+        const fontSize = text.length >= 3
+          ? Math.max(8, stoneRadius * 0.62)
+          : text.length === 2
+            ? Math.max(9, stoneRadius * 0.72)
+            : Math.max(10, stoneRadius * 0.9);
+        ctx.font = `800 ${fontSize}px -apple-system, BlinkMacSystemFont, sans-serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(String(i + 1), px, py + 0.5);
+        ctx.fillText(text, px, py + 0.5);
         ctx.restore();
-      });
+      }
     }
 
     ctx.restore();

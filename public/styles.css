@@ -89,7 +89,8 @@ body {
   74% { transform: translateX(-3px); }
 }
 
-#boardCanvas {
+#boardCanvas,
+#coachCanvas {
   display: block;
   width: 100%;
   height: 100%;
