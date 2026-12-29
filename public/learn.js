@@ -50,6 +50,7 @@
   let inCompareMode = false;
   let selectedMove = null; // { x, y }
   let tappedOriginal = null; // { x, y }
+  let lastTopHit = null; // { rank, move } when user hits 1st or 2nd rank directly
 
   let boardCssSize = 0;
   let padding = 0;
@@ -328,11 +329,17 @@
     }
 
     if (!inCompareMode) {
-      compareTitle.textContent = isReadyForHuman() ? '원하는 자리를 눌러보세요' : '계산 대기 중…';
-      compareHint.classList.remove('hidden');
-      compareHint.textContent = isReadyForHuman()
-        ? '교차점을 누르면 돌을 바로 놓지 않고 1~5안과 내 수의 %를 먼저 보여줍니다.'
-        : 'AI 대응수와 다음 1~5안 계산이 끝나면 그때 백돌이 놓입니다.';
+      if (!isReadyForHuman() && lastTopHit) {
+        compareTitle.textContent = `${lastTopHit.rank}순위 적중! (${lastTopHit.move})`;
+        compareHint.classList.remove('hidden');
+        compareHint.textContent = '바로 다음 수로 진행합니다. AI 응수 계산 중…';
+      } else {
+        compareTitle.textContent = isReadyForHuman() ? '원하는 자리를 눌러보세요' : '계산 대기 중…';
+        compareHint.classList.remove('hidden');
+        compareHint.textContent = isReadyForHuman()
+          ? '1·2순위를 맞추면 바로 다음 수로 넘어가고, 그 외는 1~5안과 비교해 줍니다.'
+          : 'AI 대응수와 다음 1~5안 계산이 끝나면 그때 백돌이 놓입니다.';
+      }
       chipGrid.classList.add('hidden');
       commitActions.classList.add('hidden');
       return;
@@ -451,6 +458,15 @@
       return;
     }
 
+    lastTopHit = null;
+    const cands = state.precomputed?.candidates || [];
+    const hitIndex = cands.slice(0, 2).findIndex((c) => c.x === x && c.y === y);
+    if (hitIndex !== -1) {
+      lastTopHit = { rank: hitIndex + 1, move: xyToGtp(x, y) };
+      commitMove(x, y);
+      return;
+    }
+
     tappedOriginal = { x, y };
     selectedMove = { x, y };
     inCompareMode = true;
@@ -506,6 +522,7 @@
       inCompareMode = false;
       selectedMove = null;
       tappedOriginal = null;
+      lastTopHit = null;
       setupOverlay.classList.add('hidden');
       renderPanel();
       render();
@@ -519,6 +536,7 @@
       inCompareMode = false;
       selectedMove = null;
       tappedOriginal = null;
+      lastTopHit = null;
       renderPanel();
       render();
     }
