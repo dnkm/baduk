@@ -652,6 +652,7 @@ export class GameRoom {
     if (this.learnState) return this.learnState;
     const saved = await this.ctx.storage.get('learnState');
     if (saved && Array.isArray(saved.board) && saved.board.length === SIZE * SIZE) {
+      if (!Array.isArray(saved.scoreHistory)) saved.scoreHistory = [];
       if (saved.status === 'playing' && !saved.ready && !saved.precomputed) {
         saved.needsPrecompute = true;
         if (saved.turn === saved.aiColor) saved.needsAiMove = true;
@@ -684,11 +685,12 @@ export class GameRoom {
       lastMove: null,
       moves: [],
       history: [],
+      scoreHistory: [], // [{ moveNum, scoreLeadBlack, winrateBlack }]
       ready: false,
       needsAiMove: status === 'playing' && turn === WHITE,
       needsPrecompute: status === 'playing',
-      precomputed: null, // { movesCount, candidates: [{ order, move, x, y, winrateBlack, humanPrior }] }
-      pendingEval: null, // { x, y, movesCount, status: 'pending'|'done', winrateBlack, matchOrder }
+      precomputed: null, // { movesCount, candidates: [{ order, move, x, y, winrateBlack, scoreLeadBlack, prior }] }
+      pendingEval: null, // { x, y, movesCount, status: 'pending'|'done', winrateBlack, scoreLeadBlack, matchOrder }
       updatedAt: Date.now(),
     };
   }
@@ -787,6 +789,7 @@ export class GameRoom {
       needsPrecompute: Boolean(st.needsPrecompute),
       precomputed: st.precomputed || null,
       pendingEval: st.pendingEval || null,
+      scoreHistory: Array.isArray(st.scoreHistory) ? st.scoreHistory : [],
       updatedAt: st.updatedAt,
     };
   }
@@ -899,6 +902,8 @@ export class GameRoom {
       st.needsPrecompute = st.status === 'playing';
       st.precomputed = null;
       st.pendingEval = null;
+      st.scoreHistory = (Array.isArray(st.scoreHistory) ? st.scoreHistory : [])
+        .filter((p) => Number(p.moveNum) <= st.moves.length);
       st.updatedAt = Date.now();
 
       await this.ctx.storage.put('learnState', st);
@@ -940,20 +945,44 @@ export class GameRoom {
       }
 
       if (body.precomputed && Array.isArray(body.precomputed.candidates)) {
+        const mappedCands = body.precomputed.candidates.slice(0, 5).map((c, i) => ({
+          order: Number(c.order) || i + 1,
+          move: String(c.move || ''),
+          x: Number.isInteger(c.x) ? c.x : null,
+          y: Number.isInteger(c.y) ? c.y : null,
+          winrateBlack: typeof c.winrateBlack === 'number' ? c.winrateBlack : null,
+          scoreLeadBlack: typeof c.scoreLeadBlack === 'number' ? c.scoreLeadBlack : null,
+          humanPrior: typeof c.humanPrior === 'number' ? c.humanPrior : null,
+        }));
         st.precomputed = {
           updatedAt: Date.now(),
           movesCount: st.moves.length,
           aiRank: String(body.precomputed.aiRank || st.aiRank),
-          candidates: body.precomputed.candidates.slice(0, 5).map((c, i) => ({
-            order: Number(c.order) || i + 1,
-            move: String(c.move || ''),
-            x: Number.isInteger(c.x) ? c.x : null,
-            y: Number.isInteger(c.y) ? c.y : null,
-            winrateBlack: typeof c.winrateBlack === 'number' ? c.winrateBlack : null,
-            scoreLeadBlack: typeof c.scoreLeadBlack === 'number' ? c.scoreLeadBlack : null,
-            humanPrior: typeof c.humanPrior === 'number' ? c.humanPrior : null,
-          })),
+          hintMode: String(body.precomputed.hintMode || 'ai'),
+          candidates: mappedCands,
         };
+
+        const curSl = typeof body.precomputed.currentScoreLeadBlack === 'number'
+          ? body.precomputed.currentScoreLeadBlack
+          : (mappedCands[0] && typeof mappedCands[0].scoreLeadBlack === 'number' ? mappedCands[0].scoreLeadBlack : null);
+        const curWr = typeof body.precomputed.currentWinrateBlack === 'number'
+          ? body.precomputed.currentWinrateBlack
+          : (mappedCands[0] && typeof mappedCands[0].winrateBlack === 'number' ? mappedCands[0].winrateBlack : null);
+        if (typeof curSl === 'number' || typeof curWr === 'number') {
+          if (!Array.isArray(st.scoreHistory)) st.scoreHistory = [];
+          const moveNum = st.moves.length;
+          const idxExisting = st.scoreHistory.findIndex((p) => Number(p.moveNum) === moveNum);
+          const pt = {
+            moveNum,
+            scoreLeadBlack: typeof curSl === 'number' ? Number(curSl.toFixed(2)) : null,
+            winrateBlack: typeof curWr === 'number' ? Number(curWr.toFixed(4)) : null,
+          };
+          if (idxExisting >= 0) st.scoreHistory[idxExisting] = pt;
+          else st.scoreHistory.push(pt);
+          st.scoreHistory.sort((a, b) => Number(a.moveNum) - Number(b.moveNum));
+          if (st.scoreHistory.length > 400) st.scoreHistory = st.scoreHistory.slice(-400);
+        }
+
         st.needsPrecompute = false;
         if (st.turn === st.humanColor) {
           st.ready = true;

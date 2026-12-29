@@ -13,7 +13,7 @@
   <title>Learn</title>
 
   <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
-  <link rel="stylesheet" href="learn.css?v=4" />
+  <link rel="stylesheet" href="learn.css?v=5" />
 </head>
 <body>
   <main class="learn-app">
@@ -46,18 +46,29 @@
       <section class="compare-card" id="compareCard">
         <div class="compare-head">
           <h2 id="compareTitle">수를 골라보세요</h2>
-          <span class="cand-tip" id="candRankLabel">3단</span>
+          <span class="cand-tip" id="candRankLabel">AI 정석</span>
         </div>
 
         <p class="compare-hint" id="compareHint">
           미리 계산이 끝나면 바둑판에 원하는 자리를 눌러보세요. (누르면 바로 놓이지 않고 %만 먼저 보여줍니다.)
         </p>
 
-        <!-- Clean comparison chips: (1. 99%) (2. 98%) (3. 97%) (4. 95%) (5. 90%) (66%) -->
+        <!-- Clean comparison chips: (1. +4.2집) ... (내 수 -0.3집) -->
         <div class="chip-grid hidden" id="chipGrid"></div>
 
         <div class="commit-actions hidden" id="commitActions">
           <button type="button" class="cancel-sel-btn" id="cancelSelBtn">취소</button>
+        </div>
+      </section>
+
+      <section class="chart-card" id="scoreChartCard">
+        <div class="chart-head">
+          <h2>집 차이 흐름</h2>
+          <span class="score-badge" id="scoreBadge">대기 중</span>
+        </div>
+        <div class="chart-wrap">
+          <svg id="scoreChartSvg" class="score-chart-svg" viewBox="0 0 280 96" preserveAspectRatio="none" aria-label="집 차이 변동 그래프"></svg>
+          <div class="chart-empty" id="scoreChartEmpty">첫 응수 후 집 차이 그래프가 그려집니다</div>
         </div>
       </section>
 
@@ -103,6 +114,6 @@
     </div>
   </main>
 
-  <script src="learn.js?v=6"></script>
+  <script src="learn.js?v=7"></script>
 </body>
 </html>

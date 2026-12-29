@@ -243,6 +243,73 @@ button,
   line-height: 1.5;
 }
 
+/* Score Lead Trend Graph */
+.chart-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.chart-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.chart-head h2 {
+  font-size: 0.86rem;
+  font-weight: 700;
+}
+
+.score-badge {
+  font-size: 0.74rem;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.score-badge.black-lead {
+  background: rgba(92, 209, 126, 0.2);
+  color: #b7f5c9;
+}
+
+.score-badge.white-lead {
+  background: rgba(108, 180, 255, 0.2);
+  color: #cfe6ff;
+}
+
+.chart-wrap {
+  position: relative;
+  width: 100%;
+  height: 96px;
+}
+
+.score-chart-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.chart-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.76rem;
+  color: var(--muted);
+  text-align: center;
+}
+
 /* Comparison chips: (1. 99%) (2. 98%) ... (66%) */
 .chip-grid {
   display: grid;

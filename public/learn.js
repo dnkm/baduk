@@ -302,14 +302,98 @@
     ctx.restore();
   }
 
+  function renderScoreChart() {
+    if (!scoreChartSvg || !scoreBadge || !scoreChartEmpty) return;
+    const raw = Array.isArray(state?.scoreHistory) ? state.scoreHistory : [];
+    const pts = raw.filter((p) => typeof p.scoreLeadBlack === 'number' && Number.isFinite(p.scoreLeadBlack));
+
+    if (pts.length === 0) {
+      scoreChartSvg.innerHTML = '';
+      scoreChartEmpty.classList.remove('hidden');
+      scoreBadge.textContent = '대기 중';
+      scoreBadge.className = 'score-badge';
+      return;
+    }
+
+    scoreChartEmpty.classList.add('hidden');
+    const latest = pts[pts.length - 1];
+    const lv = latest.scoreLeadBlack;
+    if (Math.abs(lv) < 0.05) {
+      scoreBadge.textContent = '0.0집 호각';
+      scoreBadge.className = 'score-badge';
+    } else if (lv > 0) {
+      scoreBadge.textContent = `흑 +${lv.toFixed(1)}집`;
+      scoreBadge.className = 'score-badge black-lead';
+    } else {
+      scoreBadge.textContent = `백 +${Math.abs(lv).toFixed(1)}집`;
+      scoreBadge.className = 'score-badge white-lead';
+    }
+
+    const W = 280;
+    const H = 96;
+    const padL = 28;
+    const padR = 8;
+    const padT = 10;
+    const padB = 14;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+    const midY = padT + plotH / 2;
+
+    const maxAbsRaw = Math.max(8, ...pts.map((p) => Math.abs(p.scoreLeadBlack)));
+    const niceSteps = [10, 15, 20, 30, 40, 50, 75, 100, 150];
+    const scaleMax = niceSteps.find((s) => s >= maxAbsRaw * 1.1) || Math.ceil(maxAbsRaw * 1.15);
+
+    const xFor = (i) => (pts.length === 1 ? padL + plotW / 2 : padL + (i / (pts.length - 1)) * plotW);
+    const yFor = (val) => {
+      const clamped = Math.max(-scaleMax, Math.min(scaleMax, val));
+      return midY - (clamped / scaleMax) * (plotH / 2);
+    };
+
+    const coords = pts.map((p, i) => [xFor(i), yFor(p.scoreLeadBlack)]);
+    const linePath = coords.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
+    const areaPath = `${linePath} L${coords[coords.length - 1][0].toFixed(1)},${midY.toFixed(1)} L${coords[0][0].toFixed(1)},${midY.toFixed(1)} Z`;
+
+    const lastPt = coords[coords.length - 1];
+    const dotColor = lv >= 0 ? '#5cd17e' : '#6cb4ff';
+    const firstMove = pts[0].moveNum;
+    const lastMoveNum = latest.moveNum;
+
+    scoreChartSvg.innerHTML = `
+      <defs>
+        <clipPath id="clipBlackLead">
+          <rect x="0" y="0" width="${W}" height="${midY.toFixed(1)}" />
+        </clipPath>
+        <clipPath id="clipWhiteLead">
+          <rect x="0" y="${midY.toFixed(1)}" width="${W}" height="${(H - midY).toFixed(1)}" />
+        </clipPath>
+      </defs>
+      <line x1="${padL}" y1="${padT}" x2="${W - padR}" y2="${padT}" stroke="rgba(255,240,210,0.08)" stroke-width="1" />
+      <line x1="${padL}" y1="${H - padB}" x2="${W - padR}" y2="${H - padB}" stroke="rgba(255,240,210,0.08)" stroke-width="1" />
+      <line x1="${padL}" y1="${midY.toFixed(1)}" x2="${W - padR}" y2="${midY.toFixed(1)}" stroke="rgba(246,236,217,0.28)" stroke-width="1" stroke-dasharray="3,3" />
+      <text x="${padL - 4}" y="${padT + 3}" text-anchor="end" fill="#b7a28a" font-size="8.5">+${scaleMax}</text>
+      <text x="${padL - 4}" y="${(midY + 3).toFixed(1)}" text-anchor="end" fill="#f6ecd9" font-size="8.5">0</text>
+      <text x="${padL - 4}" y="${H - padB + 2}" text-anchor="end" fill="#b7a28a" font-size="8.5">-${scaleMax}</text>
+      <text x="${padL}" y="${H - 2}" text-anchor="start" fill="#8f7c66" font-size="8">${firstMove}수</text>
+      <text x="${W - padR}" y="${H - 2}" text-anchor="end" fill="#8f7c66" font-size="8">${lastMoveNum}수</text>
+      ${pts.length > 1 ? `
+        <path d="${areaPath}" fill="rgba(92,209,126,0.24)" clip-path="url(#clipBlackLead)" />
+        <path d="${areaPath}" fill="rgba(108,180,255,0.24)" clip-path="url(#clipWhiteLead)" />
+        <path d="${linePath}" fill="none" stroke="#5cd17e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" clip-path="url(#clipBlackLead)" />
+        <path d="${linePath}" fill="none" stroke="#6cb4ff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" clip-path="url(#clipWhiteLead)" />
+      ` : ''}
+      <circle cx="${lastPt[0].toFixed(1)}" cy="${lastPt[1].toFixed(1)}" r="3.4" fill="${dotColor}" stroke="#1f1812" stroke-width="1.4" />
+    `;
+  }
+
   function renderPanel() {
     if (!state) return;
     const rankLabel = RANK_LABELS[state.aiRank] || '3단';
     matchSub.textContent = state.status === 'playing'
       ? `vs ${rankLabel} AI · ${formatHandicap(state.handicap)} · ${state.movesCount}수`
       : '새 학습을 시작하세요';
-    candRankLabel.textContent = rankLabel;
+    candRankLabel.textContent = 'AI 정석';
     undoBtn.disabled = !state.canUndo;
+    renderScoreChart();
 
     const caps = state.captures || { byBlack: 0, byWhite: 0 };
     capturesText.textContent = `흑 ${caps.byBlack} · 백 ${caps.byWhite}`;
