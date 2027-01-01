@@ -10,109 +10,254 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="DK 바둑" />
   <meta name="mobile-web-app-capable" content="yes" />
-  <meta name="theme-color" content="#d8ae6e" />
-  <meta name="description" content="김연성(아빠) · 김철호(나) 둘만의 미니멀 바둑판" />
+  <meta name="theme-color" content="#261d16" />
+  <meta name="description" content="가족·친척들과 함께 두는 미니멀 온라인 바둑" />
 
   <title>DK 바둑</title>
 
   <link rel="manifest" href="manifest.json" />
   <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
-  <link rel="stylesheet" href="styles.css?v=11" />
+  <link rel="stylesheet" href="styles.css?v=14" />
 </head>
 <body>
   <main class="app" id="app">
-    <div class="board-stage" id="boardStage">
-      <div class="board-frame" id="boardFrame">
-        <canvas id="boardCanvas" aria-label="19줄 바둑판"></canvas>
+    <!-- ==================== LOBBY VIEW ==================== -->
+    <section class="lobby-view" id="lobbyView" aria-label="대국실 로비">
+      <div class="lobby-shell">
+        <header class="lobby-header">
+          <div class="lobby-brand">
+            <h1 class="lobby-title">DK 바둑</h1>
+            <span class="lobby-conn" id="lobbyConnDot" title="연결 상태"></span>
+          </div>
+          <div class="lobby-top-actions">
+            <button type="button" class="pill-btn" id="lobbyRecordsBtn">기록실</button>
+            <button type="button" class="pill-btn profile-pill" id="lobbyProfileBtn">
+              <span id="lobbyProfileName">이름 선택</span>
+              <span class="chev" aria-hidden="true">▾</span>
+            </button>
+          </div>
+        </header>
+
+        <div class="lobby-cta-row">
+          <button type="button" class="create-room-cta" id="openCreateRoomBtn">+ 새 대국 만들기</button>
+        </div>
+
+        <div class="lobby-section-head">
+          <h2>진행 중인 대국</h2>
+          <span class="room-count-badge" id="roomsCountBadge">0</span>
+        </div>
+
+        <div class="rooms-list" id="roomsList"></div>
+        <p class="lobby-empty hidden" id="emptyRoomsMsg">
+          진행 중인 대국이 없습니다.<br />위 버튼으로 새 대국을 만들어 시작해 보세요.
+        </p>
+
+        <footer class="lobby-footer">
+          <a href="/learn" class="subtle-link">AI 학습 (/learn)</a>
+        </footer>
+      </div>
+    </section>
+
+    <!-- ==================== GAME / SPECTATE / REPLAY VIEW ==================== -->
+    <section class="game-view hidden" id="gameView" aria-label="바둑판 화면">
+      <div class="board-stage" id="boardStage">
+        <div class="board-frame" id="boardFrame">
+          <canvas id="boardCanvas" aria-label="19줄 바둑판"></canvas>
+        </div>
+      </div>
+
+      <!-- Floating HUD -->
+      <nav class="hud" id="hud" aria-label="대국 정보 및 조작">
+        <div class="hud-room-tag" id="hudRoomTag">
+          <strong id="hudRoomNumber">#1</strong>
+          <span class="hud-mode-pill hidden" id="hudModePill">관전</span>
+        </div>
+
+        <div class="hud-players">
+          <div class="hud-player" id="hudWhite" aria-live="polite">
+            <div class="hud-player-top">
+              <span class="mini-stone white"></span>
+              <span class="hud-player-name" id="hudWhiteName">백</span>
+              <span class="conn-dot" id="hudWhiteDot" aria-hidden="true"></span>
+            </div>
+            <div class="hud-player-stats">
+              <span class="hud-time" id="hudWhiteTime">00:00</span>
+              <span class="hud-cap" id="hudWhiteCap">사석 0</span>
+            </div>
+          </div>
+
+          <div class="hud-player" id="hudBlack" aria-live="polite">
+            <div class="hud-player-top">
+              <span class="mini-stone black"></span>
+              <span class="hud-player-name" id="hudBlackName">흑</span>
+              <span class="conn-dot" id="hudBlackDot" aria-hidden="true"></span>
+            </div>
+            <div class="hud-player-stats">
+              <span class="hud-time" id="hudBlackTime">00:00</span>
+              <span class="hud-cap" id="hudBlackCap">사석 0</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="hud-coach-score hidden" id="hudCoachScore" aria-live="polite">
+          <span id="hudCoachScoreText">분석 중…</span>
+        </div>
+
+        <div class="hud-actions" id="hudActions">
+          <button
+            type="button"
+            class="hud-btn"
+            id="backLobbyBtn"
+            aria-label="로비로"
+            title="로비로"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M15 18l-6-6 6-6" />
+            </svg>
+          </button>
+
+          <button
+            type="button"
+            class="hud-btn"
+            id="undoBtn"
+            aria-label="무르기"
+            title="무르기"
+            disabled
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M9 14L4 9l5-5" />
+              <path d="M20 20v-7a4 4 0 0 0-4-4H4" />
+            </svg>
+          </button>
+
+          <button
+            type="button"
+            class="hud-btn coach-btn hidden"
+            id="coachToggleBtn"
+            aria-label="AI 코치 토글"
+            title="AI 코치 토글 (T)"
+          >T</button>
+
+          <button
+            type="button"
+            class="hud-btn"
+            id="menuBtn"
+            aria-label="메뉴"
+            title="메뉴 / 계가 / 불계패 / 방 관리"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 7h16" />
+              <path d="M4 12h16" />
+              <path d="M4 17h16" />
+            </svg>
+          </button>
+        </div>
+      </nav>
+
+      <!-- Floating territory & dead-stone counting bar -->
+      <aside class="counting-bar hidden" id="countingBar" aria-label="계가 패널">
+        <div class="counting-head">
+          <strong class="counting-title">계가 모드</strong>
+          <span class="counting-tip" id="countingTip">죽은 돌을 눌러 표시</span>
+        </div>
+        <div class="counting-scores">
+          <div class="score-box black">
+            <span class="score-label" id="countBlackLabel">흑</span>
+            <strong class="score-num" id="countBlackTotal">0</strong>
+            <small class="score-detail" id="countBlackDetail">집 0 + 포로 0</small>
+          </div>
+          <div class="score-box white">
+            <span class="score-label" id="countWhiteLabel">백</span>
+            <strong class="score-num" id="countWhiteTotal">0</strong>
+            <small class="score-detail" id="countWhiteDetail">집 0 + 포로 0 + 덤 0.5</small>
+          </div>
+        </div>
+        <div class="counting-verdict" id="countVerdict">—</div>
+        <div class="counting-agree-row" id="countingAgreeRow">
+          <span class="agree-pill" id="agreeBlackPill">흑 대기</span>
+          <span class="agree-pill" id="agreeWhitePill">백 대기</span>
+        </div>
+        <div class="counting-actions" id="countingActions">
+          <button type="button" class="count-btn secondary" id="cancelCountingBtn">계가 취소</button>
+          <button type="button" class="count-btn primary" id="confirmCountingBtn">계가 완료 (동의)</button>
+        </div>
+      </aside>
+
+      <!-- Floating Replay bar -->
+      <aside class="replay-bar hidden" id="replayBar" aria-label="기보 다시보기">
+        <div class="replay-head">
+          <div class="replay-info">
+            <strong id="replayTitle">기보 다시보기</strong>
+            <span id="replayMeta">—</span>
+            <span class="replay-caps" id="replayCaps">● 사석 0 · ○ 사석 0</span>
+          </div>
+          <button type="button" class="replay-close-btn" id="closeReplayBtn">닫기</button>
+        </div>
+        <div class="replay-slider-row">
+          <input type="range" id="replaySlider" min="0" max="0" value="0" aria-label="수순 이동" />
+          <span id="replayCounter">0 / 0수</span>
+        </div>
+        <div class="replay-controls">
+          <button type="button" class="rep-btn" id="repFirstBtn" title="처음">|&lt;</button>
+          <button type="button" class="rep-btn" id="repBack10Btn" title="10수 뒤로">&laquo;</button>
+          <button type="button" class="rep-btn" id="repPrevBtn" title="이전 수">&lt;</button>
+          <button type="button" class="rep-btn" id="repNextBtn" title="다음 수">&gt;</button>
+          <button type="button" class="rep-btn" id="repFwd10Btn" title="10수 앞으로">&raquo;</button>
+          <button type="button" class="rep-btn" id="repLastBtn" title="마지막">&gt;|</button>
+        </div>
+        <button type="button" class="rep-btn num-toggle" id="replayNumbersBtn" title="수순 번호 표시">수순 번호 표시</button>
+      </aside>
+    </section>
+
+    <!-- ==================== OVERLAYS ==================== -->
+
+    <!-- Profile picker / create member -->
+    <div class="overlay hidden" id="profileOverlay" role="dialog" aria-modal="true" aria-labelledby="profileTitle">
+      <div class="modal-card profile-card">
+        <div class="modal-header">
+          <h2 class="modal-title" id="profileTitle">DK 바둑 · 누구세요?</h2>
+          <button type="button" class="icon-close-btn hidden" id="closeProfileBtn" aria-label="닫기">×</button>
+        </div>
+        <p class="modal-subtitle">이름을 고르면 이 기기에 기억됩니다. 언제든 쉽게 바꿀 수 있어요.</p>
+        <div class="profile-grid" id="profileList"></div>
+        <form class="add-player-form" id="addPlayerForm">
+          <input
+            type="text"
+            class="text-input"
+            id="newPlayerInput"
+            placeholder="새 이름 추가 (예: 홍길동)"
+            maxlength="20"
+            autocomplete="off"
+          />
+          <button type="submit" class="add-player-btn" id="addPlayerBtn">추가</button>
+        </form>
       </div>
     </div>
 
-    <!-- Minimal floating controls tucked into the spare margin -->
-    <nav class="hud" id="hud" aria-label="바둑 조작">
-      <div class="hud-players">
-        <div class="hud-player" id="hudDad" aria-live="polite">
-          <div class="hud-player-top">
-            <span class="mini-stone white" id="hudDadStone"></span>
-            <span class="hud-player-name">연성</span>
-            <span class="conn-dot" id="connDot" aria-hidden="true"></span>
-          </div>
-          <div class="hud-player-stats">
-            <span class="hud-time" id="hudDadTime">00:00</span>
-            <span class="hud-cap" id="hudDadCap">사석 0</span>
-          </div>
+    <!-- Create Room overlay -->
+    <div class="overlay hidden" id="createRoomOverlay" role="dialog" aria-modal="true" aria-labelledby="createRoomTitle">
+      <div class="modal-card setup-card">
+        <div class="modal-header">
+          <h2 class="modal-title" id="createRoomTitle">새 대국 만들기</h2>
+          <button type="button" class="icon-close-btn" id="closeCreateRoomBtn" aria-label="닫기">×</button>
         </div>
-        <div class="hud-player" id="hudMe" aria-live="polite">
-          <div class="hud-player-top">
-            <span class="mini-stone black" id="hudMeStone"></span>
-            <span class="hud-player-name">철호</span>
-          </div>
-          <div class="hud-player-stats">
-            <span class="hud-time" id="hudMeTime">00:00</span>
-            <span class="hud-cap" id="hudMeCap">사석 0</span>
-          </div>
-        </div>
-      </div>
-      <div class="hud-actions">
-        <button
-          type="button"
-          class="hud-btn"
-          id="undoBtn"
-          aria-label="무르기"
-          title="무르기"
-          disabled
-        >
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M9 14L4 9l5-5" />
-            <path d="M20 20v-7a4 4 0 0 0-4-4H4" />
-          </svg>
-        </button>
-        <button
-          type="button"
-          class="hud-btn"
-          id="menuBtn"
-          aria-label="메뉴"
-          title="메뉴 / 대국 종료 / 기록"
-        >
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
-            <path d="M3 3v5h5" />
-          </svg>
-        </button>
-      </div>
-    </nav>
 
-    <!-- Player selection (persisted forever, no password) -->
-    <div class="overlay hidden" id="playerOverlay" role="dialog" aria-modal="true" aria-labelledby="playerTitle">
-      <div class="player-card">
-        <h1 class="setup-title" id="playerTitle">DK 바둑</h1>
-        <p class="player-subtitle">누구세요?</p>
-        <div class="player-grid">
-          <button type="button" class="player-btn" data-player="dad">
-            <strong>김연성</strong>
-            <span>아빠</span>
-          </button>
-          <button type="button" class="player-btn" data-player="me">
-            <strong>김철호</strong>
-            <span>나</span>
-          </button>
+        <div class="setup-section">
+          <span class="section-label">대국 상대 선택</span>
+          <div class="opponent-grid" id="opponentGrid"></div>
+          <p class="field-hint hidden" id="noOpponentHint">
+            다른 회원이 아직 없습니다. 먼저 '사용자 변경'에서 상대 이름을 추가해 주세요.
+          </p>
         </div>
-      </div>
-    </div>
-
-    <!-- Setup / start game overlay -->
-    <div class="overlay hidden" id="setupOverlay" role="dialog" aria-modal="true" aria-labelledby="setupTitle">
-      <div class="setup-card">
-        <h1 class="setup-title" id="setupTitle">DK 바둑</h1>
-        <p class="match-meta hidden" id="activeMatchMeta"></p>
 
         <div class="setup-section">
           <span class="section-label">치수</span>
           <div class="handicap-grid" id="handicapGrid">
-            <button type="button" class="handicap-btn" data-handicap="0">호선</button>
+            <button type="button" class="handicap-btn active" data-handicap="0">호선</button>
             <button type="button" class="handicap-btn" data-handicap="2">2점</button>
             <button type="button" class="handicap-btn" data-handicap="3">3점</button>
-            <button type="button" class="handicap-btn active" data-handicap="4">4점</button>
+            <button type="button" class="handicap-btn" data-handicap="4">4점</button>
             <button type="button" class="handicap-btn" data-handicap="5">5점</button>
             <button type="button" class="handicap-btn" data-handicap="6">6점</button>
             <button type="button" class="handicap-btn" data-handicap="7">7점</button>
@@ -122,10 +267,10 @@
         </div>
 
         <div class="setup-section">
-          <span class="section-label">백(白) 돌</span>
+          <span class="section-label">백(白) 돌 잡을 사람</span>
           <div class="segmented" id="whitePicker">
-            <button type="button" class="seg-btn active" data-white="dad">김연성 (아빠)</button>
-            <button type="button" class="seg-btn" data-white="me">김철호 (나)</button>
+            <button type="button" class="seg-btn active" data-side="opponent" id="whiteOpponentBtn">상대</button>
+            <button type="button" class="seg-btn" data-side="me" id="whiteMeBtn">나</button>
           </div>
         </div>
 
@@ -137,102 +282,120 @@
           </div>
         </div>
 
-        <button type="button" class="start-game-btn" id="startGameBtn">게임 시작</button>
+        <button type="button" class="start-game-btn" id="createRoomSubmitBtn">대국 시작</button>
+      </div>
+    </div>
 
-        <button type="button" class="count-game-btn hidden" id="startCountingBtn">
-          계가하기 (집 계산)
-        </button>
+    <!-- In-room menu overlay -->
+    <div class="overlay hidden" id="roomMenuOverlay" role="dialog" aria-modal="true" aria-labelledby="roomMenuTitle">
+      <div class="modal-card menu-card">
+        <div class="modal-header">
+          <h2 class="modal-title" id="roomMenuTitle">#1번 방</h2>
+          <button type="button" class="icon-close-btn" id="closeRoomMenuBtn" aria-label="닫기">×</button>
+        </div>
 
-        <button type="button" class="finish-game-btn hidden" id="openSaveResultBtn">
-          대국 종료 · 결과 기록
-        </button>
+        <p class="match-meta" id="roomMenuMeta">—</p>
+        <p class="spectators-meta hidden" id="spectatorsInfo"></p>
+
+        <div class="menu-stack">
+          <button type="button" class="menu-btn neutral" id="copyRoomLinkBtn">초대 링크 복사</button>
+
+          <button type="button" class="menu-btn count hidden" id="requestCountingBtn">계가 요청</button>
+          <p class="field-hint centered hidden" id="countingOfflineHint">
+            상대방이 함께 접속 중일 때만 계가를 요청할 수 있습니다.
+          </p>
+
+          <button type="button" class="menu-btn resign hidden" id="resignBtn">불계패 (기권)</button>
+          <button type="button" class="menu-btn danger hidden" id="deleteRoomBtn">이 방 지우기</button>
+        </div>
 
         <div class="setup-footer">
-          <button type="button" class="text-btn" id="openRecordsBtn">평생 기록</button>
-          <button type="button" class="text-btn hidden" id="resumeBtn">계속 두기</button>
-          <button type="button" class="text-btn subtle" id="switchPlayerBtn">김철호</button>
+          <button type="button" class="text-btn" id="menuBackLobbyBtn">로비로</button>
+          <button type="button" class="text-btn" id="menuRecordsBtn">기록실</button>
+          <button type="button" class="text-btn subtle" id="menuSwitchProfileBtn">사용자 변경</button>
+          <button type="button" class="text-btn" id="menuResumeBtn">계속 두기</button>
         </div>
       </div>
     </div>
 
-    <!-- Floating territory & dead-stone counting bar -->
-    <aside class="counting-bar hidden" id="countingBar" aria-label="계가 패널">
-      <div class="counting-head">
-        <strong class="counting-title">계가 모드</strong>
-        <span class="counting-tip">죽은 돌을 눌러 표시</span>
+    <!-- Counting request modal -->
+    <div class="overlay hidden" id="countingRequestOverlay" role="dialog" aria-modal="true" aria-labelledby="countingReqTitle">
+      <div class="modal-card confirm-card">
+        <h2 class="modal-title" id="countingReqTitle">계가 요청</h2>
+        <p class="confirm-msg" id="countingReqMsg">—</p>
+        <div class="confirm-actions" id="countingReqActions"></div>
       </div>
-      <div class="counting-scores">
-        <div class="score-box black">
-          <span class="score-label" id="countBlackLabel">흑</span>
-          <strong class="score-num" id="countBlackTotal">0</strong>
-          <small class="score-detail" id="countBlackDetail">집 0 + 포로 0</small>
-        </div>
-        <div class="score-box white">
-          <span class="score-label" id="countWhiteLabel">백</span>
-          <strong class="score-num" id="countWhiteTotal">0</strong>
-          <small class="score-detail" id="countWhiteDetail">집 0 + 포로 0 + 덤 0.5</small>
-        </div>
-      </div>
-      <div class="counting-verdict" id="countVerdict">—</div>
-      <div class="counting-actions">
-        <button type="button" class="count-btn secondary" id="cancelCountingBtn">취소</button>
-        <button type="button" class="count-btn primary" id="applyCountingBtn">결과 기록</button>
-      </div>
-    </aside>
+    </div>
 
-    <!-- Finished game result screen (stays until someone starts a new game) -->
+    <!-- Async resign-win alert -->
+    <div class="overlay hidden" id="resignWinAlertOverlay" role="dialog" aria-modal="true" aria-labelledby="resignAlertTitle">
+      <div class="result-card alert-win-card">
+        <span class="result-kicker win-kicker">불계승!</span>
+        <h2 class="result-headline" id="resignAlertTitle">상대방이 불계패했습니다</h2>
+        <p class="result-sub" id="resignAlertMeta">—</p>
+        <button type="button" class="start-game-btn" id="resignAlertOkBtn">확인</button>
+      </div>
+    </div>
+
+    <!-- Finished game result screen -->
     <div class="overlay hidden" id="finishedOverlay" role="dialog" aria-modal="true" aria-labelledby="finishedTitle">
       <div class="result-card">
         <span class="result-kicker">대국 종료</span>
-        <h2 class="result-headline" id="finishedTitle">김철호 승 · 2.5집</h2>
-        <p class="result-sub" id="finishedMeta">4점 · 백 김연성</p>
+        <h2 class="result-headline" id="finishedTitle">승리</h2>
+        <p class="result-sub" id="finishedMeta">—</p>
 
-        <div class="result-times" id="finishedTimes">
+        <div class="result-times">
           <div class="time-box">
-            <span class="time-name">김연성</span>
-            <strong class="time-val" id="finishedDadTime">00:00</strong>
+            <span class="time-name" id="finishedBlackName">흑</span>
+            <strong class="time-val" id="finishedBlackTime">00:00</strong>
           </div>
           <div class="time-box">
-            <span class="time-name">김철호</span>
-            <strong class="time-val" id="finishedMeTime">00:00</strong>
+            <span class="time-name" id="finishedWhiteName">백</span>
+            <strong class="time-val" id="finishedWhiteTime">00:00</strong>
           </div>
         </div>
 
-        <p class="result-memo hidden" id="finishedMemo"></p>
+        <p class="result-memo hidden" id="finishedScoreBreakdown"></p>
 
-        <button type="button" class="start-game-btn" id="newFromFinishedBtn">새 게임 시작</button>
+        <button type="button" class="start-game-btn" id="finishedReplayBtn">기보 다시보기</button>
         <div class="setup-footer">
-          <button type="button" class="text-btn" id="recordsFromFinishedBtn">평생 기록</button>
-          <button type="button" class="text-btn subtle" id="switchFromFinishedBtn">김철호</button>
+          <button type="button" class="text-btn" id="finishedLobbyBtn">로비로 돌아가기</button>
+          <button type="button" class="text-btn" id="finishedRecordsBtn">기록실</button>
         </div>
       </div>
     </div>
 
-    <!-- Lifetime records overlay -->
+    <!-- Records archive modal -->
     <div class="overlay hidden" id="recordsOverlay" role="dialog" aria-modal="true" aria-labelledby="recordsTitle">
       <div class="modal-card records-card">
         <div class="modal-header">
-          <h2 class="modal-title" id="recordsTitle">평생 기록</h2>
+          <h2 class="modal-title" id="recordsTitle">기록실</h2>
           <button type="button" class="icon-close-btn" id="closeRecordsBtn" aria-label="닫기">×</button>
+        </div>
+
+        <div class="records-filters">
+          <div class="filter-pills">
+            <button type="button" class="filter-pill active" data-filter="all" id="filterAllBtn">전체</button>
+            <button type="button" class="filter-pill" data-filter="mine" id="filterMineBtn">내 대국</button>
+          </div>
+          <select class="filter-select" id="recordsPlayerFilter" aria-label="회원별 필터">
+            <option value="">회원 선택…</option>
+          </select>
         </div>
 
         <div class="summary-strip" id="summaryStrip">
           <div class="summary-item">
-            <span class="summary-label">총 대국</span>
-            <strong class="summary-value" id="totalGamesVal">0</strong>
+            <span class="summary-label" id="sumLabel1">총 대국</span>
+            <strong class="summary-value" id="sumVal1">0</strong>
           </div>
           <div class="summary-item">
-            <span class="summary-label">김연성</span>
-            <strong class="summary-value" id="dadWinsVal">0</strong>
+            <span class="summary-label" id="sumLabel2">계가 종료</span>
+            <strong class="summary-value" id="sumVal2">0</strong>
           </div>
           <div class="summary-item">
-            <span class="summary-label">김철호</span>
-            <strong class="summary-value" id="meWinsVal">0</strong>
+            <span class="summary-label" id="sumLabel3">불계 종료</span>
+            <strong class="summary-value" id="sumVal3">0</strong>
           </div>
-        </div>
-
-        <div class="records-actions">
-          <button type="button" class="primary-small-btn" id="addRecordBtn">+ 직접 기록</button>
         </div>
 
         <ul class="records-list" id="recordsList"></ul>
@@ -240,77 +403,22 @@
       </div>
     </div>
 
-    <!-- Save game result overlay -->
-    <div class="overlay hidden" id="saveResultOverlay" role="dialog" aria-modal="true" aria-labelledby="saveResultTitle">
-      <div class="modal-card save-card">
-        <div class="modal-header">
-          <h2 class="modal-title" id="saveResultTitle">결과 기록</h2>
-          <button type="button" class="icon-close-btn" id="closeSaveResultBtn" aria-label="닫기">×</button>
+    <!-- Reusable confirmation overlay -->
+    <div class="overlay hidden" id="confirmOverlay" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+      <div class="modal-card confirm-card">
+        <h2 class="modal-title" id="confirmTitle">확인</h2>
+        <p class="confirm-msg" id="confirmMsg">—</p>
+        <div class="confirm-actions">
+          <button type="button" class="count-btn secondary dark-text" id="confirmCancelBtn">취소</button>
+          <button type="button" class="count-btn danger-fill" id="confirmOkBtn">확인</button>
         </div>
-
-        <form class="save-form" id="saveResultForm">
-          <div class="field-group">
-            <span class="field-label">승자</span>
-            <div class="segmented" id="winnerToggle">
-              <button type="button" class="seg-btn active" data-winner="dad">김연성 (아빠)</button>
-              <button type="button" class="seg-btn" data-winner="me">김철호 (나)</button>
-            </div>
-          </div>
-
-          <div class="field-row">
-            <label class="field-group">
-              <span class="field-label">치수</span>
-              <select class="text-input" id="resultHandicap">
-                <option value="0">호선</option>
-                <option value="2">2점</option>
-                <option value="3">3점</option>
-                <option value="4">4점</option>
-                <option value="5">5점</option>
-                <option value="6">6점</option>
-                <option value="7">7점</option>
-                <option value="8">8점</option>
-                <option value="9">9점</option>
-              </select>
-            </label>
-
-            <label class="field-group">
-              <span class="field-label">집 차이 / 결과</span>
-              <input
-                type="text"
-                class="text-input"
-                id="resultText"
-                placeholder="예: 3.5집, 불계"
-                value="불계"
-                maxlength="32"
-              />
-            </label>
-          </div>
-
-          <div class="quick-chips" id="resultChips">
-            <button type="button" class="chip" data-val="불계">불계</button>
-            <button type="button" class="chip" data-val="0.5집">0.5집</button>
-            <button type="button" class="chip" data-val="2.5집">2.5집</button>
-            <button type="button" class="chip" data-val="5.5집">5.5집</button>
-            <button type="button" class="chip" data-val="시간">시간</button>
-          </div>
-
-          <label class="field-group">
-            <span class="field-label">한 줄 메모 (선택)</span>
-            <input
-              type="text"
-              class="text-input"
-              id="resultMemo"
-              placeholder="예: 중앙 대마 싸움"
-              maxlength="120"
-            />
-          </label>
-
-          <button type="submit" class="submit-btn" id="saveResultSubmit">저장하고 대국 종료</button>
-        </form>
       </div>
     </div>
+
+    <!-- Toast notification -->
+    <div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
   </main>
 
-  <script src="app.js"></script>
+  <script src="app.js?v=3"></script>
 </body>
 </html>
