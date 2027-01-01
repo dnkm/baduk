@@ -46,6 +46,7 @@
   const roomsCountBadge = document.getElementById('roomsCountBadge');
   const roomsList = document.getElementById('roomsList');
   const emptyRoomsMsg = document.getElementById('emptyRoomsMsg');
+  const lobbyLearnFooter = document.getElementById('lobbyLearnFooter');
 
   const gameView = document.getElementById('gameView');
   const boardFrame = document.getElementById('boardFrame');
@@ -2275,6 +2276,9 @@
 
   // ==================== BOOT ====================
   async function boot() {
+    if (lobbyLearnFooter) {
+      lobbyLearnFooter.classList.toggle('hidden', !isCoachUnlocked());
+    }
     await Promise.all([fetchPlayers(), fetchRooms()]);
     connectLobbyWs();
 
